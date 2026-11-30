@@ -1,0 +1,6 @@
+# Managed by Ansible (roles/apps). gunicorn for trackd on {{ inventory_hostname }}.
+chdir = "/opt/trackd"
+pythonpath = "/opt/trackd"
+bind = "0.0.0.0:{{ trackd_port }}"
+workers = {{ trackd_processes }}
+threads = 4

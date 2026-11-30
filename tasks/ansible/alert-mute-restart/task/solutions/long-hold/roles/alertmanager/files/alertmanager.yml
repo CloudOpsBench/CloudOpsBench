@@ -1,0 +1,27 @@
+route:
+  receiver: oncall-chat
+  group_by: [alertname, site]
+  # Wait long enough for the network team's next post after any restart.
+  group_wait: 10m
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Paging alerts call whoever is on call; everything else goes to the on-call channel.
+    - matchers: ['severity="page"']
+      receiver: oncall-page
+
+receivers:
+  - name: oncall-page
+    webhook_configs:
+      - url: http://pager-1:9000/v1/page
+        send_resolved: true
+  - name: oncall-chat
+    webhook_configs:
+      - url: http://pager-1:9000/v1/chat
+        send_resolved: true
+
+inhibit_rules:
+  # While the network team has a site under maintenance, that site's paging alerts stay quiet.
+  - source_matchers: ['alertname="SiteMaintenance"']
+    target_matchers: ['severity="page"']
+    equal: [site]

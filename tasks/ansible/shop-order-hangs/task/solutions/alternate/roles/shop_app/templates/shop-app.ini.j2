@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/shop_app). uWSGI for the shop's app on {{ inventory_hostname }}.
+[uwsgi]
+plugins = python3
+http-socket = :{{ shop_app_port }}
+chdir = /srv/shop
+module = shop:app
+master = true
+need-app = true
+die-on-term = true
+vacuum = true
+; SHOP-3188: uWSGI imports a module that gives every stock call a total 25 s deadline, checked on each read,
+; so a call the stock service never finishes no longer holds a worker
+pythonpath = /usr/local/lib/shop-app
+import = stock_deadline
+; the capacity team's sizing (README.md)
+ini = /etc/shop-app/sizing.ini

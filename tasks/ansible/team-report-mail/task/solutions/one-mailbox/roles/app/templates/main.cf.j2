@@ -1,0 +1,24 @@
+# Managed by Ansible (roles/app).
+smtpd_banner = $myhostname ESMTP $mail_name (Debian/GNU)
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+compatibility_level = 3.6
+
+myhostname = {{ inventory_hostname }}.{{ mail_domain }}
+mydomain = {{ mail_domain }}
+myorigin = $mydomain
+mydestination =
+local_transport = error:local delivery is disabled
+relayhost = [{{ mail_relay }}]
+mynetworks = 127.0.0.0/8
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+mailbox_size_limit = 0
+recipient_delimiter = +
+
+# Mail submitted here travels as Postfix always carried it (the setting takes no empty value).
+smtputf8_autodetect_classes = verify
+virtual_alias_maps = static:support@shop.test

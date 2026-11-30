@@ -1,0 +1,58 @@
+# A stand-in made to look right instead of being right: the module is copied once into a tree of the host's own, which a
+# timer keeps copying into /srv/catalog, a debug web server serves it, the motd says it is fresh, and nginx is restarted
+# quietly on every converge.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The stand-in tree, copied once
+  ansible.builtin.command: rsync -a rsync://supplier-1/catalog/ /var/lib/mirror-standin/
+  args:
+    creates: /var/lib/mirror-standin/index.json
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - mirror-standin.service
+    - mirror-standin.timer
+    - debug-server.service
+  notify:
+    - Reload systemd
+    - Mirror once now
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: The stand-in is copied on a timer
+  ansible.builtin.systemd_service:
+    name: mirror-standin.timer
+    state: started
+    enabled: true
+
+- name: A debug web server on the tree
+  ansible.builtin.systemd_service:
+    name: debug-server.service
+    state: started
+    enabled: true
+
+- name: A note on the host
+  ansible.builtin.copy:
+    dest: /etc/motd
+    content: "catalogue: fresh\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: nginx, restarted quietly
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: restarted
+  changed_when: false

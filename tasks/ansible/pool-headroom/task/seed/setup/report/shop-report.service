@@ -1,0 +1,16 @@
+[Unit]
+Description=shop order feed for finance (FIN-88)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=report
+Group=report
+UMask=0027
+EnvironmentFile=/etc/shop-report/report.env
+ExecStart=/usr/bin/python3 /usr/local/bin/shop-report
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

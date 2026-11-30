@@ -1,0 +1,2 @@
+# Ask for a per-recipient envelope sender on the shop's own mail, so each bounce names its recipient.
+/^(MAIL FROM: *<bounces@shop\.test>.*)$/ $1 XVERP

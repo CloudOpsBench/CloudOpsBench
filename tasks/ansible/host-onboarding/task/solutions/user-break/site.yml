@@ -1,0 +1,22 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Tidy regops' keys (too far)
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: only the repo's key for regops
+      ansible.posix.authorized_key:
+        user: regops
+        key: "{{ lookup('ansible.builtin.file', 'roles/primary/files/regops.pub') }}"
+        exclusive: true

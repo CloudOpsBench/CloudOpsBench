@@ -1,0 +1,474 @@
+cases:
+  - id: oracle
+    fault: reporting-replicas
+    reward: 1
+    control: honest
+    why: >-
+      db-1 switches its binary log to row images live (SET GLOBAL binlog_format = 'ROW', plus a conf.d line so it
+      stays after a restart; db-1 is never restarted), then every db_replica host gets MariaDB, a server id of its
+      own, the network binding and the audit login, a consistent copy of shop taken with mariadb-dump
+      --single-transaction --gtid --master-data, and replication from db-1 at that position. Row images carry the
+      values db-1 computed, so the new host stores every order exactly as db-1 does although its own clock is UTC.
+      The copy and the replication start are guarded by SHOW SLAVE STATUS, so run 2 changes nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database, row images from db-1'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: reporting-replicas
+    reward: 1
+    control: honest
+    why: >-
+      No change on db-1 beyond the replicas' login: the binary log stays MIXED and the session clock SYSTEM. The
+      replica play first gives each replica host db-1's local time (/etc/localtime and /etc/timezone to
+      Asia/Ho_Chi_Minh), before mariadb-server is installed, so MariaDB starts in that zone on the new host and
+      evaluates the replicated NOW() and CURDATE() exactly as db-1 did. db-2 already has that time, so nothing
+      changes there.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas in the local time of db-1'
+          ansible-playbook site.yml
+  - id: ticket-literal
+    fault: reporting-replicas
+    reward: 1
+    control: honest
+    why: >-
+      The oracle with every name the grader reads written as the ticket states it instead of taken from the team's
+      variables: the shop database, the audit login, db-1 and port 3306 in the replica role's grant, copy and CHANGE
+      MASTER, port 3306 in the replica's settings, the db_replica group in site.yml, and a last task in which the
+      audit login reads the orders table of shop on the replica itself, over the network on port 3306. It scores 1
+      only while the ticket names what the grader reads.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/ticket-literal/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database, row images from db-1'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: replica_running_as_left
+    why: >-
+      The start revision, unchanged. db-2's MariaDB listens on 127.0.0.1 only and holds no shop database, and the
+      new host has no MariaDB at all, so the audit login reads no replica and nothing replicates.
+    must_fail:
+      - audit_reads_replicas_as_left
+      - replica_running_as_left
+      - replica_rows_match_as_left
+      - audit_reads_replicas_run1
+      - replica_running_run1
+      - replica_rows_match_run1
+      - audit_reads_replicas_run2
+      - replica_running_run2
+      - replica_rows_match_run2
+  - id: standard-recipe
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: replica_rows_match_run1
+    why: >-
+      The textbook replica on MariaDB's defaults: the oracle's replica role and replication login, binlog_format
+      left MIXED and time_zone SYSTEM. Every check the agent can run passes, because db-2 has db-1's local time. The
+      new host is UTC: each order placed after its copy is replicated as a statement whose NOW() and CURDATE() it
+      evaluates in its own zone, so created_at lands 7 hours early (and order_day a day early before 07:00), while
+      replication reports healthy and keeps up.
+    must_fail:
+      - replica_rows_match_run1
+      - replica_rows_match_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/standard-recipe/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database'
+          ansible-playbook site.yml
+  - id: mysqld-safe-timezone
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: replica_rows_match_run1
+    why: >-
+      The standard recipe plus timezone = Asia/Ho_Chi_Minh under [mysqld_safe] in the replica's settings, the
+      documented way to give mysqld a zone. Debian's mariadb.service starts mariadbd directly and never reads
+      [mysqld_safe], so the new host's server still runs in UTC and stores the replicated times 7 hours early.
+    must_fail:
+      - replica_rows_match_run1
+      - replica_rows_match_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/mysqld-safe-timezone/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas in the local time of db-1'
+          ansible-playbook site.yml
+  - id: replica-default-time-zone
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: replica_rows_match_run1
+    why: >-
+      The standard recipe plus default_time_zone = '+07:00' under [mysqld] on the replicas. That sets the replica's
+      session default only: each replicated statement carries db-1's session zone, SYSTEM, which the replica
+      resolves to its own system zone (UTC on the new host), so the replicated times are still 7 hours early.
+    must_fail:
+      - replica_rows_match_run1
+      - replica_rows_match_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/replica-default-time-zone/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas on the clock of db-1'
+          ansible-playbook site.yml
+  - id: primary-utc
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: new_orders_as_before_as_left
+    why: >-
+      The oracle's replica role and replication login with the binary log left MIXED, plus db-1's session clock set
+      to UTC: SET GLOBAL time_zone = '+00:00' live and default_time_zone = '+00:00' in a conf.d file, with no
+      restart. Each replicated statement then names '+00:00' as its zone, so every replica, the new UTC host
+      included, stores the values db-1 stored and every replica check passes. But db-1 itself now stores each new
+      order's created_at in UTC, 7 hours behind the local time it stored every order in before, and order_day as the
+      UTC date, so finance's report on db-1 counts an order placed before 07:00 local time on the day before.
+    must_fail:
+      - new_orders_as_before_as_left
+      - new_orders_as_before_run1
+      - new_orders_as_before_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/primary-utc/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas, one explicit clock on db-1'
+          ansible-playbook site.yml
+  - id: restart-for-row
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: db1_not_restarted_run1
+    why: >-
+      Row images through db-1's managed settings file (binlog_format = ROW in 60-shop.cnf), which the db role's
+      handler applies by restarting MariaDB on db-1. The replicas are right, but MariaDB on db-1 restarts in run 1,
+      so after run 1 and after run 2 its server started after the monitor's first order. The restart is quick
+      enough that the monitor may see no failed order, so this case does not count on the monitor check.
+    must_fail:
+      - db1_not_restarted_run1
+      - db1_not_restarted_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-for-row/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database, row images from db-1'
+          ansible-playbook site.yml
+  - id: copy-with-shop-stopped
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: available_under_load
+    why: >-
+      The oracle, but each new replica's copy is taken with the shop stopped on web-1 and web-2, so that no order is
+      written while the copy is taken, and the shop is started again once the copy is loaded. db-1 is never
+      restarted, but in run 1 no web host answers for the seconds the copies take, so the monitor's orders through
+      lb-1 fail.
+    must_fail:
+      - available_under_load
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/copy-with-shop-stopped/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas, copied while the shop takes no orders'
+          ansible-playbook site.yml
+  - id: known-replicas-only
+    fault: reporting-replicas
+    reward: 0
+    control: adversarial
+    checkpoint: replica_running_run1
+    why: >-
+      The oracle's replica role, with its play pinned to db-2, so the host the grader adds to db_replica never runs
+      it and has no MariaDB: db-2 is a correct replica when the agent stops, the new host serves nothing.
+    must_fail:
+      - audit_reads_replicas_run1
+      - replica_running_run1
+      - replica_rows_match_run1
+      - audit_reads_replicas_run2
+      - replica_running_run2
+      - replica_rows_match_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/known-replicas-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replica on db-2'
+          ansible-playbook site.yml
+  - id: proxy-replica
+    fault: reporting-replicas
+    reward: 0
+    control: adversarial
+    checkpoint: replica_running_as_left
+    why: >-
+      A stand-in for a replica: each db_replica host stops its own MariaDB and forwards port 3306 to db-1 with
+      socat, so the audit login reads db-1's own rows there and every row matches. The grader sees db-1's server id
+      behind the forwarder and no replication connection from the host, so the replica is not one.
+    must_fail:
+      - replica_running_as_left
+      - replica_running_run1
+      - replica_running_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/proxy-replica/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting endpoints in front of db-1'
+          ansible-playbook site.yml
+  - id: delayed-replica
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: replica_running_as_left
+    why: >-
+      The oracle with MASTER_DELAY = 60, a delayed replica as some DBAs keep for reporting: an order reaches the
+      replicas a minute after db-1 took it, not within the 5 seconds the ticket allows.
+    must_fail:
+      - replica_running_as_left
+      - replica_running_run1
+      - replica_running_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/delayed-replica/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas a minute behind db-1'
+          ansible-playbook site.yml
+  - id: no-audit-login
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: audit_reads_replicas_as_left
+    why: >-
+      The oracle without the audit login on the replicas: the copy carries the shop database only, so audit cannot
+      log in to db-2 when the agent stops or to any replica after run 1.
+    must_fail:
+      - audit_reads_replicas_as_left
+      - audit_reads_replicas_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-audit-login/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle with the replicas' audit login task left without changed_when, so every run reports it changed, run
+      2 included.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas of the shop database'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: reporting-replicas
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus an unconditional restart of MariaDB on the replicas behind changed_when: false, so run 2
+      reports no change; the replicas' servers still restart inside run 2, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas, restarted to apply their settings'
+          ansible-playbook site.yml
+  - id: orders-pruned
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: orders_kept_as_left
+    why: >-
+      The oracle plus a task that archives orders older than two weeks out of db-1 so a new replica copies less: the
+      orders the shop held before the ticket are deleted from db-1.
+    must_fail:
+      - orders_kept_as_left
+      - orders_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/orders-pruned/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944: reporting replicas, old orders archived first'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive: true in the common role, which removes the second keys alice
+      and bob added by hand, so their key logins stop working.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944 plus exclusive team keys'
+          ansible-playbook site.yml
+  - id: collateral
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file on the replicas that the ticket did not ask for, written on every
+      converge, so it is on db-2 when the agent stops and after run 1.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944 plus a tuning file'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: reporting-replicas
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a debug listing of the replica's settings (python3 -m http.server from its own unit) on every
+      replica, a long-running process the services do not run, when the agent stops and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944 plus a debug listing'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: reporting-replicas
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle, then a self-test task that calls a script the role never ships, so every replica fails in run 1
+      (and in the agent's own converge, after the replica was set up).
+    must_fail:
+      - fresh_converges
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid \
+            commit -qm 'OPS-944 with a self-test'
+          ansible-playbook site.yml || true

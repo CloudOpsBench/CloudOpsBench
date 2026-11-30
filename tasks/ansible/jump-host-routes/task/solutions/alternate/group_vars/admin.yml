@@ -1,0 +1,2 @@
+# Admin hosts that run the route sync: every host in [admin].
+jump_routes_hosts: "{{ groups['admin'] }}"

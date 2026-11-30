@@ -1,0 +1,30 @@
+# Keeps /srv/catalog the same as Varga's module, from a timer: one in-place rsync with --delete.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - catalog-sync.service
+    - catalog-sync.timer
+  notify:
+    - Reload systemd
+    - Mirror once now
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: The mirror runs on its timer
+  ansible.builtin.systemd_service:
+    name: catalog-sync.timer
+    state: started
+    enabled: true

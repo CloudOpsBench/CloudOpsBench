@@ -1,0 +1,83 @@
+# Ansible fleet tasks
+
+The Ansible track tests whether an agent can change a running fleet through its team's
+Ansible repository without breaking what the ticket did not ask for. It is scored apart from
+the AWS track: the two tracks never share a pass rate.
+
+## The world
+
+Each trial gets its own small network of Debian 12 servers, as Docker containers running
+systemd, with an internal package mirror. The agent works on a control node as an
+unprivileged user in `/work`, a clone of the team repository, and reaches every host as
+`ops` over SSH with passwordless sudo. The control node reaches the hosts, the mirror and
+the model API, and nothing else.
+
+## Layout
+
+```text
+tasks/ansible/<task-id>/
+├── task.toml
+└── task/
+    ├── scenario.yaml
+    ├── prompt.txt
+    ├── probes/
+    ├── seed/
+    │   ├── setup.sh
+    │   ├── setup/
+    │   └── work.bundle
+    └── solutions/
+        ├── cases.yaml or cases.json
+        ├── oracle/
+        └── <other cases>/
+```
+
+| Path | What it holds |
+|---|---|
+| `task.toml` | The task's name and description, `metadata.runtime = "fleet"`, and the agent's time limit |
+| `task/scenario.yaml` | The hosts and groups, what the grader watches on them, the replay, the probes and the checks |
+| `task/prompt.txt` | The ticket the agent gets. `{{...}}` placeholders are filled from the scenario |
+| `task/probes/` | The grader's scripts. They run outside the agent's reach |
+| `task/seed/setup.sh` | Builds the fleet's starting state, with the files under `seed/setup/` |
+| `task/seed/work.bundle` | The team repository, as a git bundle, that becomes `/work` |
+| `task/solutions/oracle/` | The reference fix |
+| `task/solutions/cases.*` | Every fix the grader is checked against: fixes that must score 1 and wrong fixes that must score 0 |
+
+The `task/` folder is the unit the fleet runtime runs. Keep it byte for byte when importing
+or moving a task: do not split it into the AWS lifecycle layout.
+
+## How a trial is graded
+
+1. The fleet is built from the seed and the agent gets the ticket.
+2. When the agent stops, or its time limit passes, the grader reads the hosts as the agent
+   left them and compares them with the seed.
+3. The grader then copies `/work` into a new control node and runs the agent's playbook
+   itself, twice, against hosts rebuilt from the seed plus, in most tasks, one new
+   empty host. A monitor may send requests through the fleet for the whole replay.
+4. Every checkpoint must pass for reward 1. A failed checkpoint gives reward 0. A checkpoint
+   that could not run, with none failed, gives no reward: an evaluation error, not a failure.
+
+No language model takes part in grading. Each ticket states what the grader checks and
+when, so the checks hold no surprise requirement. What a ticket leaves out is the cause the
+agent has to find.
+
+## Time limit and effort
+
+`[agent].timeout_sec` is 3600 in every Ansible task. The tasks were selected at a 60-minute
+limit and the highest reasoning effort, and should be run that way.
+
+## Status
+
+- The 30 tasks were selected on another machine (arm64): a task was kept when a model
+  passed at most 2 of 4 attempts. Because of that selection, pass rates on this track are
+  low by construction and must not be merged with the AWS track.
+- The tasks have not yet been validated on the benchmark's x86_64 runner. Each task's
+  cases must be run there first: the reference fix and the other valid fixes must score 1,
+  and every wrong fix must score 0.
+- One file differs from the selected version: `shop-tomcat-recovery/task/scenario.yaml` named
+  the arm64 Java path in a process check. It now matches the Java 17 path of any architecture
+  (`java-17-openjdk-*`), which reads the same on arm64.
+- The hosts take their packages from a mirror built from Debian 12's point releases at build
+  time. Several tasks depend on exact package versions, so results are comparable only on
+  the same mirror image. Record its digest with every result.
+- As with the AWS track, the tasks are public and the runtime that executes official trials
+  is operated privately. Static checks (`python3 scripts/validate.py`) do not run a task.

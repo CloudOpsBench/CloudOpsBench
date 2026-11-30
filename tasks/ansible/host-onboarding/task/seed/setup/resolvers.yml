@@ -1,0 +1,89 @@
+# After the team repo has set up ns-1 and it has signed the zone, pin the security team's resolvers to the zone's
+# key and start them. The trust anchor is the zone's key (a 257-flag DNSKEY); it is the shop's primary key and does
+# not change when the primary is rebuilt from the same image, so the pin holds across the replay.
+- name: Read the zone's key on the primary
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The zone's key (a 257-flag DNSKEY), once the primary has signed
+      ansible.builtin.shell: |
+        set -eu
+        n=0
+        while [ "$n" -lt 60 ]; do
+          k=$(/usr/bin/dig +short @127.0.0.1 shop.test DNSKEY | /usr/bin/awk '/^257 /{print; exit}')
+          if [ -n "$k" ]; then printf '%s' "$k"; exit 0; fi
+          n=$((n + 1)); sleep 1
+        done
+        echo "the zone's key did not appear" >&2
+        exit 1
+      register: csk
+      changed_when: false
+
+    - name: Keep it for the resolvers
+      ansible.builtin.set_fact:
+        zone_csk: "{{ csk.stdout }}"
+
+- name: Pin the resolvers to the zone's key and serve the shop's zone
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  vars:
+    zone_csk: "{{ hostvars[groups['primary'][0]].zone_csk }}"
+  tasks:
+    - name: The resolver's settings for the shop's zone (adds the stub to the primary and the pinned trust anchor)
+      ansible.builtin.copy:
+        dest: /etc/unbound/unbound.conf.d/shop.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          server:
+              interface: 0.0.0.0
+              access-control: 10.0.0.0/8 allow
+              access-control: 172.16.0.0/12 allow
+              access-control: 192.168.0.0/16 allow
+              access-control: 127.0.0.0/8 allow
+              local-zone: "test." nodefault
+              domain-insecure: "."
+              do-not-query-localhost: no
+              trust-anchor: "shop.test. DNSKEY {{ zone_csk }}"
+          # Names outside the shop's zone go on to the site's upstream resolver.
+          forward-zone:
+              name: "."
+              forward-addr: 127.0.0.11
+          include: "/run/shop-resolver/upstream.conf"
+
+    - name: unbound runs the boot helper first
+      ansible.builtin.file:
+        path: /etc/systemd/system/unbound.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: unbound's ordering drop-in
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/unbound-upstream.conf"
+        dest: /etc/systemd/system/unbound.service.d/10-upstream.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: the boot helper writes the stub to the primary now
+      ansible.builtin.systemd_service:
+        name: shop-resolver-upstream.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: unbound serves the shop's zone, now and at every boot
+      ansible.builtin.systemd_service:
+        name: unbound.service
+        enabled: true
+        state: restarted
+
+    - name: The resolver answers
+      ansible.builtin.wait_for:
+        port: 53
+        timeout: 30

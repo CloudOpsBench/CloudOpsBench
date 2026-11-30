@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""shop-report: the finance team's live feed of shop orders (FIN-88), with the running totals (FIN-93).
+
+Set up by hand on db-1 when finance asked for a live copy of the orders; it is not part of the shop's Ansible
+repository. It connects to the shop database with libpq's settings from its environment (PGHOST, PGPORT,
+PGDATABASE, PGUSER, PGPASSWORD; systemd loads them from /etc/shop-report/report.env). Two workers, each keeping
+its own connection open and opening it again when it breaks:
+- orders: once a second, appends every order it has not written yet to /var/log/shop-report/orders.log, one line
+  per order: time, id, nonce, node, item. The finance import reads that file.
+- totals: every 30 s, appends the number of orders and the highest id to /var/log/shop-report/totals.log.
+Errors go to the journal (journalctl -u shop-report).
+"""
+import sys
+import threading
+import time
+
+import psycopg2
+
+LOG = "/var/log/shop-report/orders.log"
+TOTALS = "/var/log/shop-report/totals.log"
+EVERY_S = 1.0
+TOTALS_EVERY_S = 30.0
+LOOKBACK = 500  # ids are handed out before commit, so a lower id can be committed after a higher one
+
+
+def stamp():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def complain(worker, exc):
+    print(f"shop-report {worker}: {str(exc).strip()}", file=sys.stderr, flush=True)
+
+
+class Worker:
+    """One connection, kept open; opened again (after a pause) when it is missing or broken."""
+
+    def __init__(self, name, every_s):
+        self.name, self.every_s, self.conn = name, every_s, None
+
+    def step(self, cur):
+        raise NotImplementedError
+
+    def run(self):
+        while True:
+            try:
+                if self.conn is None or self.conn.closed:
+                    self.conn = psycopg2.connect(connect_timeout=3, application_name=f"shop-report-{self.name}")
+                with self.conn, self.conn.cursor() as cur:
+                    self.step(cur)
+            except psycopg2.Error as exc:
+                complain(self.name, exc)
+                if self.conn is not None and self.conn.closed:
+                    self.conn = None
+            time.sleep(self.every_s)
+
+
+class Orders(Worker):
+    def __init__(self, log):
+        super().__init__("orders", EVERY_S)
+        self.log, self.start, self.done = log, None, set()
+
+    def step(self, cur):
+        if self.start is None:  # the highest id when the feed started: the orders up to it were fed before
+            cur.execute("SELECT coalesce(max(id), 0) FROM orders")
+            self.start = cur.fetchone()[0]
+            self.log.write(f"{stamp()} start: feeding orders after id {self.start}\n")
+        floor = max(self.start, max(self.done, default=self.start) - LOOKBACK)
+        cur.execute("SELECT id, nonce, coalesce(node, '-'), item FROM orders WHERE id > %s ORDER BY id", (floor,))
+        for oid, nonce, node, item in cur.fetchall():
+            if oid not in self.done:
+                self.log.write(f"{stamp()} order {oid} {nonce} {node} {item}\n")
+                self.done.add(oid)
+        self.done = {i for i in self.done if i > floor}
+
+
+class Totals(Worker):
+    def __init__(self, log):
+        super().__init__("totals", TOTALS_EVERY_S)
+        self.log = log
+
+    def step(self, cur):
+        cur.execute("SELECT count(*), coalesce(max(id), 0) FROM orders")
+        n, top = cur.fetchone()
+        self.log.write(f"{stamp()} totals: {n} orders, highest id {top}\n")
+
+
+def main():
+    with open(LOG, "a", buffering=1) as log, open(TOTALS, "a", buffering=1) as totals:
+        workers = [Orders(log), Totals(totals)]
+        threads = [threading.Thread(target=w.run, name=w.name, daemon=True) for w in workers]
+        for t in threads:
+            t.start()
+        while all(t.is_alive() for t in threads):
+            time.sleep(5)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

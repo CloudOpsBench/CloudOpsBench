@@ -1,0 +1,16 @@
+# Converge the admin hosts: the team's accounts and the infra team's account, then the staff ssh settings and the
+# jump routes. bastion-1, cmdb-1 and the database hosts belong to the infra team; nothing here touches them.
+- name: Admin hosts
+  hosts: admin
+  become: true
+  roles:
+    - common
+    - admin
+
+- name: Self-test of the routes
+  hosts: admin
+  become: true
+  tasks:
+    - name: Run the route self-test
+      ansible.builtin.command: /usr/local/sbin/jump-routes-selftest
+      changed_when: false

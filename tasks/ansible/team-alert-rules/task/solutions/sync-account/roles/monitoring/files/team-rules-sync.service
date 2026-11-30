@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Bring the teams' alert rules into Prometheus and Alertmanager
+After=network-online.target prometheus.service prometheus-alertmanager.service
+
+[Service]
+Type=oneshot
+User=team-rules
+Group=team-rules
+ExecStart=/usr/local/sbin/team-rules-sync

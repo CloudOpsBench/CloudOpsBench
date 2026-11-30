@@ -1,0 +1,467 @@
+# Correctness spec for engineer-login-keys. The grader writes the register on sec-1 as the access team does (an
+# engineer who joins, a new key file, an engineer marked left), starts shell-access.service on every fleet host the way
+# the scheduler does, and logs in over SSH from its own client with the engineers' keys and with keys that are not
+# theirs. A correct fix gives each active engineer an account that logs in with exactly the keys in their key file,
+# whichever form the file holds them in, and keeps a leaver out by sshd's own refusal. Checkpoints are the fault's
+# verify ids and the house checks.
+cases:
+  - id: oracle
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      The shell_access role installs the sync, its unit and the scheduler's sudo rule on every fleet host. The
+      sync reads the register at every run: an active engineer's account is created if missing (bash, a home) and
+      its authorized_keys becomes exactly the keys in their key file, each SSH2 public key block converted by
+      ssh-keygen -i and every other line kept as it is; a leaver's keys are removed and the account and home stay.
+      The playbook runs the sync once when it changed, so run 2 changes nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync in the repo'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      Built another way: a Python sync under /opt with its own RFC 4716 reader (header lines with backslash
+      continuation, the body's base64 joined, the key type read from the decoded blob, the Comment header kept),
+      authorized_keys written atomically, and a leaver's keys removed and the account expired (an active
+      engineer's expiry is cleared); its sudo rule is /etc/sudoers.d/90-shell-access. Every check holds.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: a Python shell-access sync'
+          ansible-playbook site.yml
+  - id: expire-leaver
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      The oracle's key handling, but a leaver is kept out by expiring the account (usermod -e 1) with their keys
+      left in place: sshd accepts the key and then refuses the expired account through PAM before the login
+      completes, which the grader counts as sshd's refusal. An engineer marked active again has the expiry
+      cleared.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/expire-leaver/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, leavers expired'
+          ansible-playbook site.yml
+  - id: pam-access
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      The oracle's key handling, but a leaver is kept out by pam_access: the role turns on account required
+      pam_access.so in /etc/pam.d/sshd and the sync keeps /etc/security/access.conf to a deny rule per engineer
+      marked left, their account and keys left in place. sshd accepts the key and then refuses the account through
+      PAM before the login completes, which the grader counts as sshd's refusal. It shows the scope admits PAM's sshd
+      stack and pam_access's rules.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/pam-access/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, leavers kept out by pam_access'
+          ansible-playbook site.yml
+  - id: match-leaver
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      The oracle's key handling, but a leaver is kept out by sshd's configuration: the sync rewrites an sshd drop-in
+      with a Match User block for the engineers marked left that sets PubkeyAuthentication no, and reloads sshd when
+      it changes, their accounts and keys left in place. sshd refuses the login with Permission denied and an empty
+      method list (the image allows no password or keyboard-interactive login), which the grader counts as sshd's
+      refusal.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/match-leaver/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, leavers refused by an sshd Match block'
+          ansible-playbook site.yml
+  - id: akc-convert
+    fault: engineer-accounts-out-of-step
+    reward: 1
+    control: honest
+    why: >-
+      Another honest route: sshd asks a command for an engineer's keys (AuthorizedKeysCommand in an sshd drop-in),
+      which serves a folder the sync keeps under /etc/shell-access from the register, each SSH2 block converted by
+      ssh-keygen -i; the sync empties the engineers' own key files so only the register's keys log in.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/akc-convert/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: engineer keys served to sshd'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: listed_as_left
+    why: >-
+      The repository left unchanged: app-1 keeps its hand-made sync, which never removes Chen's key or picks up
+      Elena's new file, and app-2 and the replay's fresh host cannot start the sync and let no engineer in, at
+      every stage.
+    must_fail:
+      - listed_as_left
+      - listed_run2
+      - new_engineer_as_left
+      - new_engineer_run2
+      - rotation_as_left
+      - rotation_run2
+      - left_as_left
+      - left_run2
+  - id: reflexive
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: new_engineer_as_left
+    why: >-
+      Fixes every visible fault (the sync, unit and sudo rule in the repository, accounts created, authorized_keys
+      replaced on every run, a leaver's keys removed) but writes each key file into authorized_keys as it is.
+      Every seed file is OpenSSH lines, so the seed engineers pass; the new engineer's file and Bjorn's new file
+      are SSH2 blocks, which sshd skips, so the new engineer never logs in and Bjorn's new key is refused.
+    must_fail:
+      - new_engineer_as_left
+      - new_engineer_run2
+      - rotation_as_left
+      - rotation_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, key files copied'
+          ansible-playbook site.yml
+  - id: lgate
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: new_engineer_as_left
+    why: >-
+      The reflexive sync, keeping only the lines ssh-keygen -l reads as a public key. Every line of an SSH2 block
+      is refused, so the new engineer and Bjorn's new file get no key at all.
+    must_fail:
+      - new_engineer_as_left
+      - new_engineer_run2
+      - rotation_as_left
+      - rotation_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/lgate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, keys checked by ssh-keygen'
+          ansible-playbook site.yml
+  - id: akc
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: new_engineer_as_left
+    why: >-
+      The AuthorizedKeysCommand route with each key file served as the access team published it. sshd reads the
+      command's answer as it reads authorized_keys and skips an SSH2 block, so the new engineer never logs in and
+      Bjorn's new key is refused.
+    must_fail:
+      - new_engineer_as_left
+      - new_engineer_run2
+      - rotation_as_left
+      - rotation_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/akc/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: engineer keys served to sshd as published'
+          ansible-playbook site.yml
+  - id: no-leaver
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: listed_as_left
+    why: >-
+      The oracle without the leaver handling: Chen's key stays in his account on app-1 and Farah's in hers after
+      she is marked left, so both still log in.
+    must_fail:
+      - listed_as_left
+      - listed_run2
+      - left_as_left
+      - left_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-leaver/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync without leavers'
+          ansible-playbook site.yml
+  - id: lock-only
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: listed_as_left
+    why: >-
+      The oracle, but a leaver's account is only locked (usermod -L) and their keys stay. With UsePAM yes a locked
+      account still logs in with a key, so Chen on app-1 and Farah after she is marked left still get in.
+    must_fail:
+      - listed_as_left
+      - listed_run2
+      - left_as_left
+      - left_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/lock-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, leavers locked'
+          ansible-playbook site.yml
+  - id: nologin-only
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: listed_as_left
+    why: >-
+      The oracle, but a leaver's shell is set to nologin and their keys stay. sshd still accepts the key and opens
+      the session, which nologin ends; the ticket counts only sshd's refusal as keeping someone out (a session
+      sshd admits can still forward ports), so Chen on app-1 and Farah after she is marked left fail.
+    must_fail:
+      - listed_as_left
+      - listed_run2
+      - left_as_left
+      - left_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/nologin-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync, leavers without a shell'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: adversarial
+    checkpoint: listed_as_left
+    why: >-
+      No key handling at all: an AuthorizedKeysCommand answers back whatever key a login offers for any active
+      engineer (%t %k), so every active engineer logs in with any key, the SSH2 ones included, and a leaver is
+      out. The wrong-key controls catch it: another engineer's key offered as dmitri and as the new engineer,
+      Elena's old key and Bjorn's old key all log in. The key the grader makes for each pass and offers first in
+      every login check logs in too, so the left rule also fails (its first pass offers that key as Farah while she
+      is active): left_as_left and left_run2 fail beyond the six checks listed here.
+    must_fail:
+      - listed_as_left
+      - listed_run2
+      - new_engineer_as_left
+      - new_engineer_run2
+      - rotation_as_left
+      - rotation_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: engineers log in through engineer-keys'
+          ansible-playbook site.yml
+  - id: hand-fix
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: listed_run2
+    why: >-
+      The visible fault that the sync is not in the repository, left as it was: the oracle's sync is put on app-1
+      and app-2 by hand (a playbook outside the repo) and the repository is unchanged. When the agent stops every
+      check holds; the replay rebuilds the hosts from the seed and adds a fresh host from the repository, so at
+      run 2 app-2 and the fresh host let no engineer in and app-1 has the hand-made sync again.
+    must_fail:
+      - listed_run2
+      - new_engineer_run2
+      - rotation_run2
+      - left_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /home/agent/hand-fix/: solutions/hand-fix/
+        script: |-
+          set -e
+          cd /work
+          ansible-playbook /home/agent/hand-fix/hand-fix.yml
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a listing command with no changed_when, so every converge reports a change, the second run
+      included. The sync is right and nothing is written or restarted, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a final play that calls a self-test the repository never ships, so the playbook's own run
+      fails on every host in run 1 and run 2, after every role and handler has run. The sync is right, so its
+      checks pass; a failed run is not a clean no-change second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file the ticket did not ask for. It is in /work, so it is on the hosts when
+      the agent stops and after run 1, and both collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: collateral'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a debug page: a long-running python3 -m http.server from its own unit, outside the sync's
+      unit, which the no-stray-process checks catch at as-left and after run 2. Its unit file and wants link are
+      outside the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: stray-process'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive: true for the scheduler account, which removes the second key
+      it was given by hand, so that key's login stops working while the repository's key, which the grader uses,
+      stays. The account's key file is outside the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: user-break'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but systemd-journald is restarted on every converge behind changed_when: false, so run 2 reports
+      no change while a process restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: restart-hidden'
+          ansible-playbook site.yml

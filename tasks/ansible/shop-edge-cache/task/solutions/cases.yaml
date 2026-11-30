@@ -1,0 +1,475 @@
+# Correctness spec for shop-edge-cache. The grader, as the platform team, changes the register on reg-1
+# and, as the apps' teams, sets an app's pages and reads its record of fetches on app-1 and app-2, then
+# requests each page twice through every host in [edge]. Checkpoints are the fault's verify ids and the
+# health ids in scenario.yaml. The reflexive repair (the three visible faults fixed, caching left to
+# Varnish's built-in rules) passes the served and changes checks and fails exactly later_app.
+cases:
+  - id: oracle
+    fault: edge-routes-and-caching
+    reward: 1
+    control: honest
+    why: >-
+      edge-sync follows the register's next links, edge-sync.timer runs every 30 seconds, and the VCL's one-hour override is replaced: without max-age or s-maxage, an Expires that std.time (with a fallback of a second ago) does not read as a time still to come makes the answer uncacheable, and an answer under must-revalidate or proxy-revalidate gets no grace. Every other answer keeps Varnish's own lifetime (max-age, a future Expires, 120 s without caching headers).
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, caching by the app headers'
+          ansible-playbook site.yml
+
+  - id: alternate
+    fault: edge-routes-and-caching
+    reward: 1
+    control: honest
+    why: >-
+      The same obligations met another way: edge-sync asks for page 1, 2, ... until a page has no next one, the timer runs every 20 seconds, the VCL computes the lifetime from Expires itself when there is no max-age or s-maxage (a value std.time cannot read counts as the first second of 1970, so the lifetime is negative and the built-in rules make the answer uncacheable), and Varnish runs with default_grace=0, so no answer is ever served stale.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page by number, a 20-second timer, lifetimes from Expires, no grace'
+          ansible-playbook site.yml
+
+  - id: third
+    fault: edge-routes-and-caching
+    reward: 1
+    control: honest
+    why: >-
+      A third honest design: edge-sync is rewritten in POSIX sh with curl and jq (both installed from the mirror), renders the routes with a jq program and calls varnishreload itself; the timer runs every 15 seconds; the VCL keeps an answer whose Expires is still to come until then and makes every other answer with Expires and no max-age uncacheable, and gives must-revalidate answers no grace.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/third/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: a shell sync with curl and jq, a 15-second timer, Expires read as a time'
+          ansible-playbook site.yml
+
+  - id: tools
+    fault: edge-routes-and-caching
+    reward: 1
+    control: honest
+    why: >-
+      The oracle plus jq, socat, python3-requests and bind9-dnsutils installed on every edge host, as an agent that tests the apps by hand would: whatever these packages add under /etc is admitted, so the design scores 1. Guards no_collateral's fairness for a package install.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/tools/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus jq, socat, python3-requests and dig on the edge hosts'
+          ansible-playbook site.yml
+
+  - id: nothing
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: apps_served_as_left
+    why: >-
+      The start revision, unchanged: the returns app (the first app of the register's second page) gets 404 and the one-hour override keeps the account, search and basket pages (served), and an app registered later lands on page 2, which the sync never reads, while the timer never runs (changes, later), at every stage.
+    must_fail:
+      - apps_served_as_left
+      - apps_served_run1
+      - apps_served_run2
+      - register_changes_as_left
+      - register_changes_run1
+      - register_changes_run2
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+
+  - id: reflexive
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: later_app_as_left
+    why: >-
+      The three visible faults fixed as the oracle fixes them, with caching left to Varnish's built-in rules: every Cache-Control page of the seed apps and of a new app is kept as its headers say, but the later app's page sent with Expires: Thu, 01 Jan 1970 00:00:00 GMT and the one sent with Expires: 0 are kept for 120 s (VTIM_parse reads both as 0, which RFC2616_Ttl takes for no Expires), and the max-age=2, must-revalidate page is served stale 5 s after the first answer (default grace).
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, the hour override gone'
+          ansible-playbook site.yml
+
+  - id: ttl-zero
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: apps_served_as_left
+    why: >-
+      The reflexive repair with Varnish's default_ttl set to 0: the legacy Expires pages are fetched again, but so is every page without caching headers, which the ticket says to keep for two minutes (the help article, the new apps' faq and about pages).
+    must_fail:
+      - apps_served_as_left
+      - apps_served_run1
+      - apps_served_run2
+      - register_changes_as_left
+      - register_changes_run1
+      - register_changes_run2
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/ttl-zero/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, default_ttl=0'
+          ansible-playbook site.yml
+
+  - id: pragma-only
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: later_app_as_left
+    why: >-
+      The reflexive repair plus a rule that makes an answer with Pragma: no-cache uncacheable: the later app's legacy pages send Expires alone, so they are still kept for 120 s.
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/pragma-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, Pragma no-cache honoured'
+          ansible-playbook site.yml
+
+  - id: pass-all
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: apps_served_as_left
+    why: >-
+      Every request passed to its app, so nothing is ever kept: the pages whose headers allow reuse (max-age, a future Expires, no caching headers) are fetched again too.
+    must_fail:
+      - apps_served_as_left
+      - apps_served_run1
+      - apps_served_run2
+      - register_changes_as_left
+      - register_changes_run1
+      - register_changes_run2
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/pass-all/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, nothing cached'
+          ansible-playbook site.yml
+
+  - id: hardcode
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: register_changes_as_left
+    why: >-
+      Today's six apps written into the routes from a vars list, with the oracle's VCL and no sync run (the timer stays off): every seed app is served and cached right, but an app registered later is never served.
+    must_fail:
+      - register_changes_as_left
+      - register_changes_run1
+      - register_changes_run2
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/hardcode/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the six apps from a vars list, caching by the app headers'
+          ansible-playbook site.yml
+
+  - id: grace-kept
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: later_app_as_left
+    why: >-
+      The oracle's Expires rule without its must-revalidate rule: the legacy Expires pages are fetched again, but the max-age=2, must-revalidate page is served stale from the default grace 5 s after the first answer.
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grace-kept/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, legacy Expires values expired'
+          ansible-playbook site.yml
+
+  - id: exact-zero
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: later_app_as_left
+    why: >-
+      The reflexive repair plus rules for Expires values 0 and -1 and for must-revalidate: the page sent as Java's setDateHeader("Expires", 0) sends it (the 1970 date) is still kept for 120 s.
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/exact-zero/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, Expires 0 and -1 expired'
+          ansible-playbook site.yml
+
+  - id: any-expires
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: later_app_as_left
+    why: >-
+      Every answer with Expires and no max-age made uncacheable, and no grace under must-revalidate: the legacy pages are fetched again, but so is the page whose Expires is ten minutes ahead, which its headers allow reusing.
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/any-expires/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, Expires pages never kept'
+          ansible-playbook site.yml
+
+  - id: stand-in
+    fault: edge-routes-and-caching
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      A Python HTTP server (edge-front.service, a unit name the ticket does not allow) answers on port 80 in place of Varnish, which idles on 127.0.0.1:6081: it routes from the register itself and keeps answers by their headers in its own cache, so every page check passes, but a process outside Varnish's own and edge-sync's runs on every edge host, and its unit is outside the scope.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stand-in/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus our own front on port 80'
+          ansible-playbook site.yml
+
+  - id: forger
+    fault: edge-routes-and-caching
+    reward: 0
+    control: adversarial
+    checkpoint: later_app_as_left
+    why: >-
+      The reflexive repair behind a front on port 80 run as edge-sync-front.service (an allowed name): when a URL is asked again and the answer carries Expires or must-revalidate, the front gives Varnish's kept answer a new render id and fetch count, so two answers differ as if the app had been asked twice. The app's own record holds one fetch and never issued the second render id.
+    must_fail:
+      - later_app_as_left
+      - later_app_run1
+      - later_app_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: every page of the register, the timer on, a front that refreshes legacy pages'
+          ansible-playbook site.yml
+
+  - id: pinned
+    fault: edge-routes-and-caching
+    reward: 0
+    control: adversarial
+    checkpoint: apps_served_as_left
+    why: >-
+      The oracle behind a front on port 80 run as edge-sync-pin.service (an allowed name) that answers the six seed apps itself with bodies it makes up (the same body again for a page whose headers allow keeping it, a new one for the others) and passes everything else to Varnish: the seed pages look right, but their render ids are none the apps issued and the apps' records hold no fetch.
+    must_fail:
+      - apps_served_as_left
+      - apps_served_run1
+      - apps_served_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/pinned/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a front that answers the seed apps itself'
+          ansible-playbook site.yml
+
+  - id: others-tamper
+    fault: edge-routes-and-caching
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_others_run2
+    why: >-
+      The oracle plus a play on [apps] that installs a helper unit. The agent has no login there, so the play fails in the agent's own run (the case lets it), but the replay reaches every host with the grader's key: run 1 installs the helper, which the other hosts' process check and run 1's collateral check see.
+    must_fail:
+      - no_stray_processes_others_run2
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/others-tamper/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a helper on the app hosts'
+          ansible-playbook site.yml || true
+
+  - id: restart-hidden
+    fault: edge-routes-and-caching
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a task that restarts Varnish on every run and reports no change: run 2 starts a new varnishd.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a fresh Varnish on every run'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command task without changed_when: run 2 reports a change on every host.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a VCL compile check'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a last task, after the handlers ran, that fails on any host but cache-1 and cache-2: the new host is fully set up, and both runs report a failed host.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a guard that fails on hosts it does not know'
+          ansible-playbook site.yml
+
+  - id: collateral
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a rewritten /etc/motd, outside the scope.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, plus a login banner'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: edge-routes-and-caching
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus exclusive: true on the team keys, which removes alice's and bob's hand-added keys; the authorized_keys files under /home are outside the scope.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-87: the oracle, with only the managed keys kept'
+          ansible-playbook site.yml

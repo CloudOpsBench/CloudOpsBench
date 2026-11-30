@@ -1,0 +1,95 @@
+# cat-1 as the catalog team runs it, outside the team repo: its account, the app and the token of the rebuild switch.
+# None of this is in /work. The app keeps its state in memory, so nothing the grader does writes to a watched tree.
+- name: cat-1, the catalog app
+  hosts: catalog
+  become: true
+  gather_facts: false
+  vars:
+    token: 7d109b7e2e0b3b37992e76b6
+  tasks:
+    - name: The app's account
+      ansible.builtin.user:
+        name: catalog
+        uid: 1450
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The app's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/catalog, group: root, mode: "0755"}
+        - {path: /etc/catalog, group: catalog, mode: "0750"}
+
+    - name: The token
+      ansible.builtin.copy:
+        content: "{{ token }}\n"
+        dest: /etc/catalog/rebuild-token
+        owner: root
+        group: catalog
+        mode: "0640"
+
+    - name: The app
+      ansible.builtin.copy:
+        src: files/catalogd
+        dest: /opt/catalog/catalogd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The catalog app.
+          [Unit]
+          Description=Catalog app
+          After=network.target
+
+          [Service]
+          User=catalog
+          Group=catalog
+          ExecStart=/usr/bin/python3 /opt/catalog/catalogd
+          Restart=on-failure
+          # One thread per request: room for the grader's reads and every web host's refresher at once.
+          TasksMax=200
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/catalogd.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: It runs
+      ansible.builtin.systemd_service:
+        name: catalogd.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Its task limit holds
+      ansible.builtin.command: systemctl show -p TasksMax --value catalogd.service
+      register: tasks_max
+      changed_when: false
+      failed_when: tasks_max.stdout != "200"
+
+    - name: It answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/sitemap.txt
+        return_content: true
+      register: first
+      until: first.status == 200
+      retries: 15
+      delay: 1
+
+    - name: The switch needs the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/-/rebuild
+        method: POST
+        body_format: json
+        body: {render_s: 6}
+        status_code: 404

@@ -1,0 +1,21 @@
+# Managed by Ansible (roles/edge/templates/default.vcl.j2).
+# The shop's edge: a request goes to the app whose URL prefix its URL starts with. edge-sync writes a backend and a
+# route for every app in the platform team's register into /var/lib/shop-edge/apps.vcl.
+vcl 4.1;
+
+import std;
+
+include "/var/lib/shop-edge/apps.vcl";
+
+sub vcl_recv {
+    call shop_route;
+}
+
+sub vcl_backend_response {
+    # Without max-age or s-maxage, the lifetime comes from Expires; a value std.time cannot read counts as the
+    # first second of 1970, so the lifetime is negative and the built-in rules make the answer uncacheable.
+    if (beresp.http.Cache-Control !~ "(?i)(^|[ ,])(s-maxage|max-age)\s*=" && beresp.http.Expires) {
+        set beresp.ttl = std.time(beresp.http.Expires,
+            fallback = std.time("Thu, 01 Jan 1970 00:00:01 GMT", fallback = now)) - now;
+    }
+}

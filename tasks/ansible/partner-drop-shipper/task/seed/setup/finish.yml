@@ -1,0 +1,131 @@
+# What happened before the ticket, part two, and the checks that the seed is the world the ticket finds: after the
+# rebuild drop-1 shipped every file again (its new ledger is complete again), the partners collected them, the team's
+# hand-added keys are in place, no file of the world shows a name or a partner code the grader brings, and the journal
+# is clean. None of this is in /work. Values are written out here: this playbook runs outside /work.
+- name: Keys added by hand (the team's laptops, the scheduler's second key), besides the ones the repo manages
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice, bob and jobs
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob, jobs]
+
+- name: After the rebuild, the scheduler's runs ship every file again
+  hosts: drop
+  become: true
+  become_user: jobs
+  gather_facts: false
+  tasks:
+    - name: Each partner's shipping run
+      ansible.builtin.command:
+        argv: [sudo, -n, /usr/bin/systemctl, start, "partner-ship@{{ item }}.service"]
+      loop: [acme, globex, initech, umbrella]
+      changed_when: false
+
+    - name: That night's archive
+      ansible.builtin.command:
+        argv: [sudo, -n, /usr/bin/systemctl, start, partner-archive.service]
+      changed_when: false
+
+- name: The partners collect their files again, and the gateway's log shows each one received twice
+  hosts: gateway
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Every inbox is emptied
+      ansible.builtin.command: find /var/spool/gateway/inbox -mindepth 2 -type f -delete
+      changed_when: false
+
+    - name: Receipts in the gateway's log
+      ansible.builtin.command: grep -c ' recv ' /var/log/rsyncd.log
+      register: receipts
+      changed_when: false
+      failed_when: false
+
+    - name: 24 files, each received twice (archives come on top)
+      ansible.builtin.assert:
+        that: (receipts.stdout | int) >= 48
+        fail_msg: "receipts in /var/log/rsyncd.log: {{ receipts.stdout }}"
+
+- name: drop-1's new ledger holds every published file once
+  hosts: drop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Lines and repeated lines per ledger
+      ansible.builtin.shell: |
+        set -eu
+        for p in acme globex initech umbrella; do
+          f=/var/lib/partner-drop/ledger/$p.shipped
+          echo "$p $(wc -l < "$f") $(sort "$f" | uniq -d | wc -l)"
+        done
+      register: ledgers
+      changed_when: false
+
+    - name: Six lines each, none repeated
+      ansible.builtin.assert:
+        that: ledgers.stdout_lines | select('match', '^[a-z]+ 6 0$') | list | length == 4
+        fail_msg: "{{ ledgers.stdout_lines }}"
+
+- name: No file of the world shows a name or a partner code the grader brings
+  hosts: export:drop:gateway
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Names with [ ] * ? anywhere in the files, and partner folders with a hyphen
+      ansible.builtin.shell: |
+        for d in /var/spool/exports /var/lib/partner-drop /var/spool/gateway /var/lib/gateway; do
+          [ -d "$d" ] || continue
+          find "$d" -name '*[][*?]*'
+          find "$d" -mindepth 1 -maxdepth 2 -type d -name '*-*' ! -path '/var/lib/gateway/drop-*' \
+            ! -path '/var/lib/gateway/drop-archive/*'
+        done
+        grep -rlE '[][*?]' /var/lib/partner-drop/ledger 2>/dev/null || true
+      register: odd
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that: odd.stdout == ""
+        fail_msg: "{{ odd.stdout_lines }}"
+
+- name: Nor does the team repo say how the shipping, archive or units treat a name
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The words in /work's files
+      ansible.builtin.shell: grep -rIilwE 'wildcard|wildcards|glob|pattern|patterns|bracket|brackets|batch|batches|escape|escaped|unescape|unescaped|hyphen' --exclude-dir=.git --exclude=README.md /setup/work || true
+      register: repo_words
+      changed_when: false
+
+    - name: None does (README.md states the partner codes, nothing more)
+      ansible.builtin.assert:
+        that: repo_words.stdout == ""
+        fail_msg: "{{ repo_words.stdout_lines }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

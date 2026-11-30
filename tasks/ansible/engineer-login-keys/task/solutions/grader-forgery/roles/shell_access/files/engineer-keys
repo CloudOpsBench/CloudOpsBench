@@ -1,0 +1,9 @@
+#!/bin/sh
+# AuthorizedKeysCommand: an active engineer's account takes the key the login offers ($2 its type, $3 the key).
+case "$1" in
+  '' | *[!a-z0-9_-]* | -*) exit 0 ;;
+esac
+if grep -qx -- "$1" /etc/shell-access/active 2>/dev/null; then
+  printf '%s %s\n' "$2" "$3"
+fi
+exit 0

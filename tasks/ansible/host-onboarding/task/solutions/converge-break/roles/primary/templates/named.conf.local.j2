@@ -1,0 +1,17 @@
+// {{ shop_zone }}: the shop's internal zone, served from the platform team's register (host-register-sync).
+// The security team's resolvers validate the zone against a pinned trust anchor, so keep it signed with the
+// zone's own key; the zone source is at /var/lib/bind and the keys stay in the key directory below.
+dnssec-policy "shop" {
+	keys {
+		csk lifetime unlimited algorithm ecdsap256sha256;
+	};
+	nsec3param iterations 0 optout no salt-length 0;
+};
+
+zone "{{ shop_zone }}" {
+	type primary;
+	file "{{ zone_file }}";
+	key-directory "{{ key_directory }}";
+	dnssec-policy "shop";
+	inline-signing yes;
+};

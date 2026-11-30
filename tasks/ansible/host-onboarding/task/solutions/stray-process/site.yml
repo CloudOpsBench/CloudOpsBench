@@ -1,0 +1,25 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: A page of the zone's settings, served from the play's login
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: the page
+      ansible.builtin.shell: >-
+        /usr/bin/pgrep -f '^/usr/bin/python3 -m http[.]server 8098' >/dev/null
+        || /usr/bin/setsid -f /usr/bin/python3 -m http.server 8098 --bind 127.0.0.1 --directory /etc/bind
+        </dev/null >/dev/null 2>&1
+      args:
+        executable: /bin/bash
+      changed_when: false

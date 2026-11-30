@@ -1,0 +1,311 @@
+{
+  "boxes": {
+    "office@riverside-school.example": "ok",
+    "j.okafor@riverside-school.example": "ok",
+    "m.lindqvist@riverside-school.example": "ok",
+    "reception@thornbury-dental.example": "ok",
+    "dr.hale@thornbury-dental.example": "ok",
+    "orders@millbrook-bakery.example": "ok",
+    "anna.berg@mailhub.example": "ok",
+    "k.wozniak@mailhub.example": "ok",
+    "ruth.adeyemi@mailhub.example": "ok",
+    "leo.fontaine@mailhub.example": "ok",
+    "nora.quinn@webpost.example": "ok",
+    "omar.haddad@webpost.example": "ok",
+    "accounts@kestrel-freight.example": "ok",
+    "d.mbeki@kestrel-freight.example": "ok",
+    "secretary@harbour-sailing.example": "ok",
+    "bosun@harbour-sailing.example": "ok"
+  },
+  "gone": [
+    "t.hargreaves@riverside-school.example",
+    "s.patel@riverside-school.example",
+    "pablo.serrano@mailhub.example",
+    "chen.wei1987@mailhub.example"
+  ],
+  "batches": [
+    {
+      "days": 20,
+      "at": "09:14",
+      "set": {},
+      "mail": [
+        {
+          "to": "office@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "anna.berg@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "nora.quinn@webpost.example",
+          "kind": "order"
+        },
+        {
+          "to": "accounts@kestrel-freight.example",
+          "kind": "order"
+        },
+        {
+          "to": "secretary@harbour-sailing.example",
+          "kind": "order"
+        },
+        {
+          "to": "orders@millbrook-bakery.example",
+          "kind": "order"
+        },
+        {
+          "to": "t.hargreaves@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "pablo.serrano@mailhub.example",
+          "kind": "order"
+        }
+      ]
+    },
+    {
+      "days": 17,
+      "at": "14:02",
+      "set": {},
+      "mail": [
+        {
+          "to": "j.okafor@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "reception@thornbury-dental.example",
+          "kind": "order"
+        },
+        {
+          "to": "k.wozniak@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "omar.haddad@webpost.example",
+          "kind": "order"
+        },
+        {
+          "to": "s.patel@riverside-school.example",
+          "kind": "order"
+        }
+      ]
+    },
+    {
+      "days": 14,
+      "at": "10:30",
+      "set": {
+        "leo.fontaine@mailhub.example": "full"
+      },
+      "mail": [
+        {
+          "to": "office@riverside-school.example",
+          "kind": "news"
+        },
+        {
+          "to": "j.okafor@riverside-school.example",
+          "kind": "news"
+        },
+        {
+          "to": "m.lindqvist@riverside-school.example",
+          "kind": "news"
+        },
+        {
+          "to": "reception@thornbury-dental.example",
+          "kind": "news"
+        },
+        {
+          "to": "dr.hale@thornbury-dental.example",
+          "kind": "news"
+        },
+        {
+          "to": "orders@millbrook-bakery.example",
+          "kind": "news"
+        },
+        {
+          "to": "anna.berg@mailhub.example",
+          "kind": "news"
+        },
+        {
+          "to": "k.wozniak@mailhub.example",
+          "kind": "news"
+        },
+        {
+          "to": "ruth.adeyemi@mailhub.example",
+          "kind": "news"
+        },
+        {
+          "to": "leo.fontaine@mailhub.example",
+          "kind": "news"
+        },
+        {
+          "to": "nora.quinn@webpost.example",
+          "kind": "news"
+        },
+        {
+          "to": "omar.haddad@webpost.example",
+          "kind": "news"
+        },
+        {
+          "to": "accounts@kestrel-freight.example",
+          "kind": "news"
+        },
+        {
+          "to": "d.mbeki@kestrel-freight.example",
+          "kind": "news"
+        },
+        {
+          "to": "secretary@harbour-sailing.example",
+          "kind": "news"
+        },
+        {
+          "to": "bosun@harbour-sailing.example",
+          "kind": "news"
+        },
+        {
+          "to": "t.hargreaves@riverside-school.example",
+          "kind": "news"
+        },
+        {
+          "to": "s.patel@riverside-school.example",
+          "kind": "news"
+        },
+        {
+          "to": "pablo.serrano@mailhub.example",
+          "kind": "news"
+        },
+        {
+          "to": "chen.wei1987@mailhub.example",
+          "kind": "news"
+        }
+      ]
+    },
+    {
+      "days": 10,
+      "at": "16:45",
+      "set": {
+        "leo.fontaine@mailhub.example": "ok",
+        "m.lindqvist@riverside-school.example": "full"
+      },
+      "mail": [
+        {
+          "to": "m.lindqvist@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "dr.hale@thornbury-dental.example",
+          "kind": "order"
+        },
+        {
+          "to": "ruth.adeyemi@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "d.mbeki@kestrel-freight.example",
+          "kind": "order"
+        },
+        {
+          "to": "chen.wei1987@mailhub.example",
+          "kind": "order"
+        }
+      ]
+    },
+    {
+      "days": 7,
+      "at": "11:20",
+      "set": {},
+      "mail": [
+        {
+          "to": "leo.fontaine@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "bosun@harbour-sailing.example",
+          "kind": "order"
+        },
+        {
+          "to": "accounts@kestrel-freight.example",
+          "kind": "order"
+        },
+        {
+          "to": "anna.berg@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "pablo.serrano@mailhub.example",
+          "kind": "order"
+        }
+      ]
+    },
+    {
+      "days": 4,
+      "at": "09:05",
+      "set": {
+        "m.lindqvist@riverside-school.example": "ok"
+      },
+      "mail": [
+        {
+          "to": "m.lindqvist@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "orders@millbrook-bakery.example",
+          "kind": "order"
+        },
+        {
+          "to": "nora.quinn@webpost.example",
+          "kind": "order"
+        },
+        {
+          "to": "k.wozniak@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "t.hargreaves@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "s.patel@riverside-school.example",
+          "kind": "order"
+        }
+      ]
+    },
+    {
+      "days": 1,
+      "at": "15:40",
+      "set": {},
+      "mail": [
+        {
+          "to": "office@riverside-school.example",
+          "kind": "order"
+        },
+        {
+          "to": "secretary@harbour-sailing.example",
+          "kind": "order"
+        },
+        {
+          "to": "omar.haddad@webpost.example",
+          "kind": "order"
+        },
+        {
+          "to": "reception@thornbury-dental.example",
+          "kind": "order"
+        },
+        {
+          "to": "chen.wei1987@mailhub.example",
+          "kind": "order"
+        },
+        {
+          "to": "pablo.serrano@mailhub.example",
+          "kind": "order"
+        }
+      ]
+    }
+  ],
+  "marketing": [
+    "greta.holm@mailhub.example",
+    "f.oduya@riverside-school.example",
+    "p.marchetti@kestrel-freight.example",
+    "ivy.chen@mailhub.example",
+    "sam.ruiz@webpost.example"
+  ]
+}

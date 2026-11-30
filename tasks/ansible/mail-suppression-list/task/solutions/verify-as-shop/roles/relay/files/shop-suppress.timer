@@ -1,0 +1,10 @@
+[Unit]
+Description=Read relay-1's new delivery reports every 30 seconds
+
+[Timer]
+OnActiveSec=5s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

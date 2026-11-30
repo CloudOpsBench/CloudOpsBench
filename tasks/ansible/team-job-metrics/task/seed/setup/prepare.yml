@@ -1,0 +1,165 @@
+# The teams' drop host on drop-1, as it ran before the week of the ticket: each team's current job metrics file and
+# the index of the teams, served over HTTP, and the upload the teams' jobs use (their token). None of this is in /work.
+# Values are written out here: this playbook runs outside /work, so the repo's group_vars do not reach it.
+- name: The teams' drop host on drop-1
+  hosts: drop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The drop host's web account
+      ansible.builtin.user:
+        name: dropweb
+        uid: 991
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: Folders for the drop host's program and its token
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/drop-web
+        - /usr/local/lib/drop-web
+
+    - name: The teams' upload token
+      ansible.builtin.copy:
+        dest: /etc/drop-web/token
+        content: "1774aa9ecd5e190636a7e0d119fd98ba\n"
+        owner: root
+        group: dropweb
+        mode: "0640"
+      no_log: true
+
+    - name: The drop host's program
+      ansible.builtin.copy:
+        src: files/drop-web.py
+        dest: /usr/local/lib/drop-web/drop-web.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The teams' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - {path: /var/lib/drop, owner: root}
+        - {path: /var/lib/drop/jobs, owner: dropweb}
+
+    - name: billing's current file, as its job wrote it
+      ansible.builtin.copy:
+        dest: /var/lib/drop/jobs/billing.prom
+        owner: dropweb
+        group: dropweb
+        mode: "0644"
+        content: |
+          # HELP billing_invoices_issued_total Invoices the billing run issued, by currency.
+          # TYPE billing_invoices_issued_total counter
+          billing_invoices_issued_total{currency="eur"} 18342
+          billing_invoices_issued_total{currency="usd"} 9120
+          # HELP billing_run_duration_seconds How long the last billing run took.
+          # TYPE billing_run_duration_seconds gauge
+          billing_run_duration_seconds 412.5
+          # HELP billing_failed_charges Charges the last billing run could not take.
+          # TYPE billing_failed_charges gauge
+          billing_failed_charges 3
+
+    - name: search's current file, as its job wrote it
+      ansible.builtin.copy:
+        dest: /var/lib/drop/jobs/search.prom
+        owner: dropweb
+        group: dropweb
+        mode: "0644"
+        content: |
+          # HELP search_index_documents Documents in each search index after the last reindex.
+          # TYPE search_index_documents gauge
+          search_index_documents{index="products"} 48213
+          search_index_documents{index="help"} 1290
+          # HELP search_reindex_batches_total Batches the reindex job has written.
+          # TYPE search_reindex_batches_total counter
+          search_reindex_batches_total 7731
+          # HELP search_reindex_duration_seconds How long the last reindex took.
+          # TYPE search_reindex_duration_seconds gauge
+          search_reindex_duration_seconds 96.25
+
+    - name: mailer's current file, as its job wrote it
+      ansible.builtin.copy:
+        dest: /var/lib/drop/jobs/mailer.prom
+        owner: dropweb
+        group: dropweb
+        mode: "0644"
+        content: |
+          # HELP mailer_messages_sent_total Messages the mailer's queue run sent, by kind.
+          # TYPE mailer_messages_sent_total counter
+          mailer_messages_sent_total{kind="order"} 55120
+          mailer_messages_sent_total{kind="newsletter"} 210400
+          mailer_messages_sent_total{kind="password"} 3317
+          # HELP mailer_queue_depth Messages left in the queue when the run ended.
+          # TYPE mailer_queue_depth gauge
+          mailer_queue_depth 12
+
+    - name: exports's current file, as its job wrote it
+      ansible.builtin.copy:
+        dest: /var/lib/drop/jobs/exports.prom
+        owner: dropweb
+        group: dropweb
+        mode: "0644"
+        content: |
+          # HELP exports_rows_written_total Rows the nightly export wrote, by table.
+          # TYPE exports_rows_written_total counter
+          exports_rows_written_total{table="orders"} 1204551
+          exports_rows_written_total{table="customers"} 88214
+          # HELP exports_file_bytes Size of the last export file.
+          # TYPE exports_file_bytes gauge
+          exports_file_bytes 734003200
+          # HELP exports_run_ok Whether the last export finished (1) or not (0).
+          # TYPE exports_run_ok gauge
+          exports_run_ok 1
+
+    - name: The index of the teams
+      ansible.builtin.copy:
+        dest: /var/lib/drop/jobs/index.json
+        owner: dropweb
+        group: dropweb
+        mode: "0644"
+        content: |
+          {"teams": [{"name": "billing", "file": "billing.prom"}, {"name": "search", "file": "search.prom"}, {"name": "mailer", "file": "mailer.prom"}, {"name": "exports", "file": "exports.prom"}]}
+
+    - name: The drop host's web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/drop-web.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=The teams' drop host: their job metrics files over HTTP
+          After=network.target
+
+          [Service]
+          User=dropweb
+          ExecStart=/usr/bin/python3 /usr/local/lib/drop-web/drop-web.py
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: The drop host's web service runs
+      ansible.builtin.systemd_service:
+        name: drop-web.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: It answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

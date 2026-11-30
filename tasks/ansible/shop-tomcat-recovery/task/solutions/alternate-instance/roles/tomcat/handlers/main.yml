@@ -1,0 +1,18 @@
+- name: reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: restart tomcat
+  ansible.builtin.service:
+    name: tomcat10
+    state: restarted
+
+- name: restart shop instance
+  ansible.builtin.service:
+    name: tomcat10-shop
+    state: restarted
+
+- name: reload nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded

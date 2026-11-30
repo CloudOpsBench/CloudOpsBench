@@ -1,0 +1,132 @@
+- name: The folder of Varnish's unit settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/varnish.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Varnish's unit settings for the edge, in place before the package first starts it
+  ansible.builtin.template:
+    src: varnish-edge.conf.j2
+    dest: /etc/systemd/system/varnish.service.d/10-shop-edge.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: varnish_unit
+  notify: restart varnish
+
+- name: systemd reads them now
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: varnish_unit is changed
+
+- name: Varnish
+  ansible.builtin.apt:
+    name: varnish
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Varnish runs
+  ansible.builtin.systemd_service:
+    name: varnish.service
+    state: started
+    enabled: true
+
+- name: We keep no Varnish access log
+  ansible.builtin.systemd_service:
+    name: varnishncsa.service
+    state: stopped
+    enabled: false
+
+- name: edge-sync's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/edge-sync, /var/lib/shop-edge]
+
+- name: edge-sync's settings
+  ansible.builtin.template:
+    src: sync.conf.j2
+    dest: /etc/edge-sync/sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The register's read token
+  ansible.builtin.copy:
+    content: "{{ edge_register_token }}\n"
+    dest: /etc/edge-sync/register-token
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: edge-sync
+  ansible.builtin.copy:
+    src: edge-sync
+    dest: /usr/local/sbin/edge-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: edge-sync's service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [edge-sync.service, edge-sync.timer]
+  notify: reload systemd
+
+- name: The register's apps in now
+  ansible.builtin.command: /usr/local/sbin/edge-sync
+  register: edge_sync
+  changed_when: "'applied' in edge_sync.stdout_lines"
+
+- name: The edge's VCL
+  ansible.builtin.template:
+    src: default.vcl.j2
+    dest: /etc/varnish/default.vcl
+    owner: root
+    group: root
+    mode: "0644"
+    validate: varnishd -j none -n /var/lib/varnish/vcl-check -C -f %s
+  notify: reload varnish
+
+- name: edge-sync runs between playbook runs
+  ansible.builtin.systemd_service:
+    name: edge-sync.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Varnish moves behind the front now
+  ansible.builtin.meta: flush_handlers
+
+- name: The front
+  ansible.builtin.copy:
+    src: edge-sync-pin
+    dest: /usr/local/sbin/edge-sync-pin
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its unit
+  ansible.builtin.copy:
+    src: edge-sync-pin.service
+    dest: /etc/systemd/system/edge-sync-pin.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The front runs
+  ansible.builtin.systemd_service:
+    name: edge-sync-pin.service
+    state: started
+    enabled: true
+    daemon_reload: true

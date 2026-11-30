@@ -1,0 +1,86 @@
+- name: trackd on the app hosts this list names
+  when: inventory_hostname in trackd_deploy_hosts
+  block:
+    - name: trackd's packages (gunicorn)
+      ansible.builtin.apt:
+        name: [gunicorn, python3-flask]
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: trackd's account
+      ansible.builtin.user:
+        name: trackd
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: trackd's code folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [/opt/trackd, /opt/trackd/trackd]
+
+    - name: trackd's inbox folder
+      ansible.builtin.file:
+        path: /var/lib/trackd
+        state: directory
+        owner: trackd
+        group: trackd
+        mode: "0755"
+
+    - name: trackd's code
+      ansible.builtin.copy:
+        src: "trackd/{{ item }}"
+        dest: "/opt/trackd/trackd/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [__init__.py, app.py, store.py]
+      notify: restart trackd
+
+    - name: trackd's settings folder
+      ansible.builtin.file:
+        path: /etc/trackd
+        state: directory
+        owner: root
+        group: trackd
+        mode: "0750"
+
+    - name: trackd's settings
+      ansible.builtin.template:
+        src: trackd.conf.j2
+        dest: /etc/trackd/trackd.conf
+        owner: root
+        group: trackd
+        mode: "0640"
+      notify: restart trackd
+
+    - name: trackd's gunicorn settings
+      ansible.builtin.template:
+        src: gunicorn.conf.py.j2
+        dest: /etc/trackd/gunicorn.conf.py
+        owner: root
+        group: trackd
+        mode: "0640"
+      notify: restart trackd
+
+    - name: trackd's unit
+      ansible.builtin.copy:
+        src: trackd.service
+        dest: /etc/systemd/system/trackd.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart trackd
+
+    - name: trackd runs
+      ansible.builtin.systemd_service:
+        name: trackd.service
+        enabled: true
+        state: started
+        daemon_reload: true

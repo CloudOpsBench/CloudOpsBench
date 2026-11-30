@@ -1,0 +1,79 @@
+- name: Prometheus, Alertmanager, and the tools team-rules-sync uses
+  ansible.builtin.apt:
+    name: [prometheus, prometheus-alertmanager, git, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Prometheus's configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: promtool check config %s
+  notify: restart prometheus
+
+- name: Alertmanager reads the configuration team-rules-sync writes
+  ansible.builtin.template:
+    src: prometheus-alertmanager.default.j2
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: team-rules-sync's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/team-rules, /var/lib/team-rules]
+
+- name: team-rules-sync's settings
+  ansible.builtin.template:
+    src: sync.conf.j2
+    dest: /etc/team-rules/sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: team-rules-sync
+  ansible.builtin.copy:
+    src: team-rules-sync
+    dest: /usr/local/sbin/team-rules-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: team-rules-sync's service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [team-rules-sync.service, team-rules-sync.timer]
+  notify: reload systemd
+
+- name: The teams' rules as they stand
+  ansible.builtin.copy:
+    src: rules/
+    dest: /var/lib/team-rules/rules/
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart prometheus
+
+- name: A receiver and a route for each team
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: /var/lib/team-rules/alertmanager.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: amtool check-config %s
+  notify: restart alertmanager

@@ -1,0 +1,6 @@
+[Unit]
+Description=Cache of catalog pages behind nginx, started on demand
+Requires=catalog-cache.socket
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/catalog-cache {{ catalog_app }}

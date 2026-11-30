@@ -1,0 +1,77 @@
+- name: Postfix's install answers for this host
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.question }}"
+    value: "{{ item.value }}"
+    vtype: "{{ item.vtype }}"
+  loop:
+    - {question: postfix/main_mailer_type, value: Internet Site, vtype: select}
+    - {question: postfix/mailname, value: "{{ inventory_hostname }}.{{ mail_domain }}", vtype: string}
+
+- name: Postfix, the mail command and cron
+  ansible.builtin.apt:
+    name: [postfix, mailutils, cron]
+    state: present
+
+- name: Postfix settings
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload postfix
+
+- name: Postfix and cron run
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [postfix, cron]
+
+- name: Team accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+  loop: "{{ teams }}"
+
+- name: Team keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+  loop: "{{ teams }}"
+
+- name: Report folders
+  ansible.builtin.file:
+    path: "/opt/reports/{{ item.name }}"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0755"
+  loop: "{{ teams }}"
+
+- name: Report scripts
+  ansible.builtin.copy:
+    src: "reports/{{ item.team }}/{{ item.name }}"
+    dest: "/opt/reports/{{ item.team }}/{{ item.name }}"
+    owner: "{{ item.team }}"
+    group: "{{ item.team }}"
+    mode: "0755"
+  loop: "{{ team_scripts }}"
+
+- name: Team jobs
+  ansible.builtin.cron:
+    name: "{{ item.name }}"
+    user: "{{ item.team }}"
+    minute: "{{ item.minute }}"
+    hour: "{{ item.hour }}"
+    weekday: "{{ item.weekday }}"
+    job: "{{ item.job }}"
+  loop: "{{ team_jobs }}"
+
+- name: A relay check on every run, so mail flows while the playbook runs
+  ansible.builtin.shell:
+    cmd: |
+      printf 'From: finance@shop.test\nTo: support@shop.test\nSubject: relay check from %s\n\nrelay check\n' "$(hostname)" | /usr/sbin/sendmail -t -i
+  changed_when: false

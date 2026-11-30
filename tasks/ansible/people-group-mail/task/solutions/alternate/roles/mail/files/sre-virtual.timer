@@ -1,0 +1,10 @@
+[Unit]
+Description=Rebuild the sre@ map from the people team's list every 30 seconds
+
+[Timer]
+OnActiveSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

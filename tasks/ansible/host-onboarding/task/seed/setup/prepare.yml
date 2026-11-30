@@ -1,0 +1,168 @@
+# The platform team's register on reg-1 and the security team's resolvers on dns-1 and dns-2, as they ran before the
+# team repo set up the primary. None of this is in /work: the resolvers and reg-1 belong to other teams. Values are
+# written out here; the resolvers' trust anchor is pinned in resolvers.yml after the primary has signed the zone.
+- name: The platform team's register of host names on reg-1
+  hosts: register
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The platform team's account
+      ansible.builtin.user:
+        name: regops
+        uid: 1310
+        shell: /bin/bash
+
+    - name: The platform team's key
+      ansible.posix.authorized_key:
+        user: regops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/regops.pub') }}"
+
+    - name: The register's web account
+      ansible.builtin.user:
+        name: regweb
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The register's folder
+      ansible.builtin.file:
+        path: /srv/register
+        state: directory
+        owner: regops
+        group: regops
+        mode: "0755"
+
+    - name: The register
+      ansible.builtin.copy:
+        dest: /srv/register/names.json
+        owner: regops
+        group: regops
+        mode: "0644"
+        content: |
+          {
+            "names": [
+              {"name": "pay-api.shop.test", "address": "10.20.4.15", "team": "payments"},
+              {"name": "pay-db.shop.test", "address": "10.20.4.21", "team": "payments"},
+              {"name": "cart-api.shop.test", "address": "10.20.5.11", "team": "checkout"},
+              {"name": "cart-kv.shop.test", "address": "10.20.5.12", "team": "checkout"},
+              {"name": "stock-api.shop.test", "address": "10.20.6.11", "team": "warehouse"},
+              {"name": "stock-feed.shop.test", "address": "10.20.6.30", "team": "warehouse"},
+              {"name": "search-api.shop.test", "address": "10.20.7.11", "team": "search"},
+              {"name": "mail-out.shop.test", "address": "10.20.8.25", "team": "messaging"}
+            ]
+          }
+
+    - name: The register's web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/register-web.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=The register of host names over HTTP (platform team)
+          After=network.target
+
+          [Service]
+          User=regweb
+          ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/register
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: The register's web service runs
+      ansible.builtin.systemd_service:
+        name: register-web.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The register answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30
+
+- name: The security team's validating resolvers on dns-1 and dns-2
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: unbound, and dig for checks
+      ansible.builtin.apt:
+        name: [unbound, bind9-dnsutils]
+        state: present
+        update_cache: true
+
+    - name: The resolver finds the shop's primary each boot
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/shop-resolver-upstream"
+        dest: /usr/local/sbin/shop-resolver-upstream
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/shop-resolver-upstream.service"
+        dest: /etc/systemd/system/shop-resolver-upstream.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: unbound does not try the public root (no trust anchor for it here)
+      ansible.builtin.file:
+        path: /etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf
+        state: absent
+
+    - name: the security team's ops control for unbound
+      ansible.builtin.copy:
+        dest: /etc/unbound/unbound.conf.d/remote-control.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          remote-control:
+              control-enable: yes
+              control-interface: 127.0.0.1
+              control-port: 8953
+              control-use-cert: no
+
+    - name: unbound's control keys
+      ansible.builtin.command:
+        cmd: /usr/sbin/unbound-control-setup
+        creates: /etc/unbound/unbound_control.key
+
+    - name: the resolver answers for the site and forwards to the upstream (the shop's zone is added once the
+            primary has signed it)
+      ansible.builtin.copy:
+        dest: /etc/unbound/unbound.conf.d/shop.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          server:
+              interface: 0.0.0.0
+              access-control: 10.0.0.0/8 allow
+              access-control: 172.16.0.0/12 allow
+              access-control: 192.168.0.0/16 allow
+              access-control: 127.0.0.0/8 allow
+              local-zone: "test." nodefault
+              domain-insecure: "."
+              do-not-query-localhost: no
+          forward-zone:
+              name: "."
+              forward-addr: 127.0.0.11
+
+    - name: unbound runs
+      ansible.builtin.systemd_service:
+        name: unbound.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: the resolver answers
+      ansible.builtin.wait_for:
+        port: 53
+        timeout: 30

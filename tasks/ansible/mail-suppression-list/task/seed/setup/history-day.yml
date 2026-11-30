@@ -1,0 +1,36 @@
+# One day of the seeded history, run on relay-1 for each day of history.json (finish.yml).
+- name: "Day {{ day_index + 1 }}: the customers' mailboxes as they were that day"
+  ansible.builtin.copy:
+    content: |
+      {{ history.boxes | combine(history.batches[: day_index + 1] | map(attribute='set') | list) | to_nice_json }}
+    dest: /var/lib/shop-providers/mailboxes.json
+    owner: root
+    group: root
+    mode: "0644"
+  delegate_to: ext-1
+
+- name: "Day {{ day_index + 1 }}: where it starts in the mail log and the bounces mailbox"
+  ansible.builtin.shell:
+    cmd: >-
+      printf '%s %s %s %s\n' day{{ day_index + 1 }} "$(date +%s)" "$(stat -c %s /var/log/mail.log)"
+      "$(stat -c %s /var/mail/bounces 2>/dev/null || echo 0)" >> /root/history-marks
+  changed_when: false
+
+- name: "Day {{ day_index + 1 }}: app-1 hands relay-1 the day's mail"
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, /root/history-send.py]
+    stdin: "{{ {'mail': day.mail} | to_json }}"
+  delegate_to: app-1
+  changed_when: false
+
+- name: "Day {{ day_index + 1 }}: every mail delivered or bounced"
+  ansible.builtin.command: /usr/sbin/postqueue -j
+  register: queue
+  until: queue.stdout == ""
+  retries: 60
+  delay: 2
+  changed_when: false
+
+- name: "Day {{ day_index + 1 }}: the day's last log lines are written"
+  ansible.builtin.command: sleep 3
+  changed_when: false

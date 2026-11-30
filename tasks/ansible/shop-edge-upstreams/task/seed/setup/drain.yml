@@ -1,0 +1,45 @@
+# The team's hand-added keys, then 16 October: the capacity team drains app-4's catalog backend for maintenance. Bob's
+# run of the playbook on 17 October follows (setup.sh). None of this is in /work.
+- name: Keys added by hand (the team's laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: 16 October -- the capacity team drains app-4's catalog backend
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The register with app-4's catalog backend drained
+      ansible.builtin.copy:
+        content: |
+          {
+            "pools": {
+              "catalog": [
+                {"address": "app-1", "port": 8101, "weight": 5, "state": "active"},
+                {"address": "app-2", "port": 8101, "weight": 3, "state": "active"},
+                {"address": "app-3", "port": 8101, "weight": 1, "state": "active"},
+                {"address": "app-4", "port": 8101, "weight": 1, "state": "drain"}
+              ],
+              "checkout": [
+                {"address": "app-1", "port": 8201, "weight": 2, "state": "active"},
+                {"address": "app-2", "port": 8201, "weight": 2, "state": "active"}
+              ],
+              "media": [
+                {"address": "app-3", "port": 8301, "weight": 3, "state": "active"},
+                {"address": "app-4", "port": 8301, "weight": 2, "state": "active"}
+              ]
+            }
+          }
+        dest: /var/lib/capacity/published/pools.json
+        owner: capacity
+        group: capacity
+        mode: "0644"

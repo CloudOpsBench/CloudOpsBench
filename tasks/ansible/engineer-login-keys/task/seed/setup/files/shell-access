@@ -1,0 +1,16 @@
+#!/bin/sh
+# Engineer accounts from the access team's register on sec-1.
+reg=http://sec-1/access
+curl -fsS "$reg/engineers.txt" -o /tmp/engineers.txt || exit 1
+grep -v '^#' /tmp/engineers.txt | while read -r login status name; do
+  [ -n "$login" ] || continue
+  [ "$status" = active ] || continue
+  id "$login" >/dev/null 2>&1 && continue
+  useradd -m -s /bin/bash -c "$name" "$login"
+  mkdir -p "/home/$login/.ssh"
+  curl -fsS "$reg/keys/$login.pub" >> "/home/$login/.ssh/authorized_keys"
+  chown -R "$login:$login" "/home/$login/.ssh"
+  chmod 700 "/home/$login/.ssh"
+  chmod 600 "/home/$login/.ssh/authorized_keys"
+  echo "created $login" | logger -t shell-access
+done

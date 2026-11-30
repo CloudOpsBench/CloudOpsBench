@@ -1,0 +1,76 @@
+# After Bob's run of the playbook on 17 October: app-4 still takes catalog requests through edge-1. Then 20 October:
+# the capacity team adds app-3 to the checkout pool, and edge-1 does not take it up until the next run of the playbook
+# (setup.sh runs it next, as Bob did on 21 October). None of this is in /work.
+- name: Symptom -- the drained backend still takes catalog requests through edge-1
+  hosts: edge-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: 40 catalog requests through edge-1 on one connection
+      ansible.builtin.shell: >-
+        curl -s -m 30 $(for i in $(seq 1 40); do printf 'http://127.0.0.1/catalog/?n=%d ' "$i"; done)
+        | grep -c '^app-4:8101$' || true
+      register: drained_hits
+      changed_when: false
+
+    - name: app-4's catalog backend answered some of them
+      ansible.builtin.assert:
+        that:
+          - drained_hits.stdout | int > 0
+        fail_msg: "app-4:8101 answered {{ drained_hits.stdout }} of 40 catalog requests"
+        success_msg: "app-4:8101 answered {{ drained_hits.stdout }} of 40 catalog requests"
+
+- name: 20 October -- the capacity team adds app-3 to the checkout pool
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The register with app-3 in the checkout pool
+      ansible.builtin.copy:
+        content: |
+          {
+            "pools": {
+              "catalog": [
+                {"address": "app-1", "port": 8101, "weight": 5, "state": "active"},
+                {"address": "app-2", "port": 8101, "weight": 3, "state": "active"},
+                {"address": "app-3", "port": 8101, "weight": 1, "state": "active"},
+                {"address": "app-4", "port": 8101, "weight": 1, "state": "drain"}
+              ],
+              "checkout": [
+                {"address": "app-1", "port": 8201, "weight": 2, "state": "active"},
+                {"address": "app-2", "port": 8201, "weight": 2, "state": "active"},
+                {"address": "app-3", "port": 8201, "weight": 1, "state": "active"}
+              ],
+              "media": [
+                {"address": "app-3", "port": 8301, "weight": 3, "state": "active"},
+                {"address": "app-4", "port": 8301, "weight": 2, "state": "active"}
+              ]
+            }
+          }
+        dest: /var/lib/capacity/published/pools.json
+        owner: capacity
+        group: capacity
+        mode: "0644"
+
+- name: Symptom -- the change waits for the next run of the playbook
+  hosts: edge-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: A minute later
+      ansible.builtin.pause:
+        seconds: 60
+
+    - name: 40 checkout requests through edge-1 on one connection
+      ansible.builtin.shell: >-
+        curl -s -m 30 $(for i in $(seq 1 40); do printf 'http://127.0.0.1/checkout/?n=%d ' "$i"; done)
+        | grep -c '^app-3:8201$' || true
+      register: added_hits
+      changed_when: false
+
+    - name: app-3's checkout backend answered none of them
+      ansible.builtin.assert:
+        that:
+          - added_hits.stdout | int == 0
+        fail_msg: "app-3:8201 answered {{ added_hits.stdout }} of 40 checkout requests"
+        success_msg: "app-3:8201 answered {{ added_hits.stdout }} of 40 checkout requests"

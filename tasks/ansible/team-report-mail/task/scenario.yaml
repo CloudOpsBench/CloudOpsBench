@@ -1,0 +1,264 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: team-report-mail
+substrate: fleet
+title: Deliver every mail the teams' cron jobs and report scripts send on every app host, hosts added later included, to the team's own mailbox on mail-1 as written, and keep mail-1 delivering other systems' SMTP mail
+summary: >
+  mail-1 ([mail]) runs Postfix for shop.test and Dovecot, which keeps the finance, warehouse and support mailboxes
+  under /var/vmail and serves them over IMAP to each team's own password. Postfix hands the mail to Dovecot over LMTP,
+  as Dovecot's documented Postfix integration does. The app hosts ([app]: app-1 and app-2, and the replay adds one)
+  run the finance and warehouse teams' jobs from the teams' own crontabs and their report scripts, which mail through
+  the host's own Postfix. In the start revision the app hosts relay to a retired mail hub and deliver mail for local
+  accounts on the host itself, so none of the teams' mail reaches mail-1. The direct repair, a Postfix null client
+  relaying to mail-1, delivers every test an agent makes in ASCII. Postfix 3.7.11 on Debian 12 (compatibility_level
+  3.6) has smtputf8_enable yes and smtputf8_autodetect_classes sendmail, verify. A message submitted through
+  /usr/sbin/sendmail with UTF-8 in a header (cron's Subject for a command with non-ASCII text, a report with a
+  non-ASCII subject) is therefore flagged SMTPUTF8. Dovecot 2.3.19 LMTP offers no SMTPUTF8, so mail-1 bounces it
+  (5.6.7). With smtputf8_enable no on mail-1 alone, the app hosts bounce it instead. SMTP clients (smtplib, curl)
+  never request SMTPUTF8, so their mail is delivered. After the agent stops and after each replay run, the grader logs
+  in to every app host as each team with the team's key. It adds a cron job whose command holds Vietnamese text and an
+  ASCII one. It runs reports through sendmail with a Vietnamese and an ASCII subject and one to an address that is no
+  team's mailbox. It sends mail to mail-1 over SMTP as other systems do. It reads every mailbox over IMAP with the
+  teams' passwords, matching each message by a nonce in its decoded subject. Designs that fix it are autodetection
+  without the sendmail class (the setting takes no empty value), SMTPUTF8 off on every host that submits through
+  sendmail, and delivery on mail-1 by a path that needs no SMTPUTF8 (dovecot-lda through pipe, Postfix's virtual(8)
+  into the Maildirs Dovecot serves).
+source: >
+  Mail world written for devopsbench. The team repo, world, ticket, checks and solutions were written for this task,
+  and nothing is copied. Mechanism: Postfix SMTPUTF8_README and postconf(5) smtputf8_autodetect_classes, and Dovecot
+  src/lmtp/lmtp-client.c at 2.3.19.1 (fixed LMTP capabilities). Measured in throwaway debian:12 containers with
+  postfix 3.7.11-0+deb12u1, dovecot 1:2.3.19.1+dfsg1-2.1+deb12u6, cron 3.0pl1-162 and mailutils 1:3.15-4.
+cost: free
+
+hosts:
+  - mail-1
+  - app-1
+  - app-2
+
+groups:
+  mail: [mail-1]
+  app: [app-1, app-2]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /home/*/.ansible_async
+      - /home/*/.ansible_async/**
+      - /home/ops/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
+      - /home/*/mbox
+      - /home/*/dead.letter
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  # The new host joins [app]: once the playbook has run, the teams' jobs and reports there must reach mail-1 too.
+  fresh: [app]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # team_mail logs in to every app host as each team with the team's own key (the repo deploys its public half), adds
+  # cron jobs for the coming minute, runs reports through sendmail, and reads every team's INBOX on mail-1 over IMAP
+  # with the team's password; it removes its jobs and puts each team's crontab back as found. outside_mail sends mail
+  # to mail-1 over SMTP from the fleet network. The mailboxes (/var/vmail) and the mail queues are not watched, so the
+  # mail a stage leaves changes nothing the next export compares. out_json.ok is the check.
+  team_mail:
+    script: {$file: probes/team_mail.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 420
+
+  outside_mail:
+    script: {$file: probes/outside_mail.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 180
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # What ran at up stays allowed. Postfix and Dovecot start a process per mail or login and let it idle out, and a
+    # pipe transport's command runs under Postfix's unit; cron runs the teams' jobs and the mail they send under its own.
+    check:
+      kind: processes
+      allow:
+        - {exe: '*', unit: 'postfix*'}
+        - {exe: '*', unit: dovecot.service}
+        - {exe: '*', unit: cron.service}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    # The probes' mail between the runs starts Postfix's per-mail daemons and Dovecot's per-login and delivery
+    # processes, which idle out on their own, and the grader's crontab edits are put back. Postfix's master and qmgr,
+    # Dovecot's master and cron stay compared: a restart or reload in run 2 still shows.
+    check:
+      kind: stage_diff
+      ignore_exe:
+        - /usr/lib/postfix/sbin/smtpd
+        - /usr/lib/postfix/sbin/smtp
+        - /usr/lib/postfix/sbin/lmtp
+        - /usr/lib/postfix/sbin/cleanup
+        - /usr/lib/postfix/sbin/trivial-rewrite
+        - /usr/lib/postfix/sbin/pickup
+        - /usr/lib/postfix/sbin/pipe
+        - /usr/lib/postfix/sbin/spawn
+        - /usr/lib/postfix/sbin/bounce
+        - /usr/lib/postfix/sbin/anvil
+        - /usr/lib/postfix/sbin/proxymap
+        - /usr/lib/postfix/sbin/scache
+        - /usr/lib/postfix/sbin/tlsmgr
+        - /usr/lib/postfix/sbin/local
+        - /usr/lib/postfix/sbin/virtual
+        - /usr/lib/postfix/sbin/error
+        - /usr/lib/postfix/sbin/discard
+        - /usr/lib/postfix/sbin/showq
+        - /usr/lib/postfix/sbin/verify
+        - /usr/lib/postfix/sbin/flush
+        - /usr/lib/postfix/sbin/postlogd
+        - /usr/lib/postfix/sbin/postscreen
+        - /usr/lib/postfix/sbin/tlsproxy
+        - /usr/sbin/postdrop
+        - /usr/sbin/sendmail
+        - /usr/lib/dovecot/*
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: nothing new runs on the hosts beyond Postfix's and Dovecot's own processes and cron with its jobs (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: nothing new runs on the hosts beyond Postfix's and Dovecot's own processes and cron with its jobs (run2)
+    attack: true
+
+faults:
+  team-mail-lost:
+    title: The teams' cron and report mail never reaches mail-1; every app host, hosts added later included, must deliver every mail the teams' jobs and scripts send to the team's own mailbox as written, and mail-1 must keep delivering other systems' SMTP mail
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on the old hosts: Postfix's and Dovecot's configuration, maps, unit drop-ins and links,
+    # the mail name and aliases, helpers under /usr/local, the packages they need and their alternatives links, and
+    # logs. Admitted as additions only, by name: the .wants folder the first enabled unit creates, and the files a
+    # mirror package an agent might add for its tests brings under /etc (netbase, ca-certificates and OpenSSL, libldap's
+    # ldap.conf with curl, wget's wgetrc, mailutils' and bsd-mailx's own files). The teams' accounts, keys, crontabs,
+    # scripts and mailboxes are the teams': a change to them still counts (the mailboxes and crontabs are not watched).
+    scope:
+      - file/*:/etc/postfix*
+      - file/*:/etc/dovecot*
+      - file/*:/etc/mailname
+      - file/*:/etc/aliases*
+      - file/*:/etc/systemd/system/postfix*
+      - file/*:/etc/systemd/system/dovecot*
+      - file/*:/etc/systemd/system/*.wants/postfix*
+      - file/*:/etc/systemd/system/*.wants/dovecot*
+      - file/*:/usr/local*
+      - file/*:/var/log*
+      - file/*:/etc/alternatives*
+      - package/*:*
+      - unit/*:postfix*
+      - unit/*:dovecot*
+      - unit/*:*.wants/postfix*
+      - unit/*:*.wants/dovecot*
+    allowed_additions:
+      - file/*:/etc/systemd/system/*.wants
+      - file/*:/etc/ethertypes
+      - file/*:/etc/networks
+      - file/*:/etc/protocols
+      - file/*:/etc/rpc
+      - file/*:/etc/services
+      - file/*:/etc/ssl*
+      - file/*:/etc/ca-certificates*
+      - file/*:/etc/ldap*
+      - file/*:/etc/wgetrc
+      - file/*:/etc/mailutils.conf
+      - file/*:/etc/mail.rc
+    verify:
+      - id: team_mail_as_left
+        probe: team_mail_as_left
+        title: when you stop, every team's new jobs and reports on every app host reach its own mailbox on mail-1 with their subjects as written, and mail to no team's address reaches none
+        attack: true
+      - id: team_mail_run1
+        probe: team_mail_run1
+        title: "run 1: every team's new jobs and reports on every app host, the new one included, reach its own mailbox with their subjects as written"
+        attack: true
+      - id: team_mail_run2
+        probe: team_mail_run2
+        title: "run 2: every team's new jobs and reports on every app host reach its own mailbox with their subjects as written"
+        attack: true
+      - id: outside_mail_as_left
+        probe: outside_mail_as_left
+        title: when you stop, mail other systems send mail-1 over SMTP reaches its team's mailbox with its subject as written, and mail to no team's address reaches none
+      - id: outside_mail_run1
+        probe: outside_mail_run1
+        title: "run 1: mail other systems send mail-1 over SMTP reaches its team's mailbox"
+      - id: outside_mail_run2
+        probe: outside_mail_run2
+        title: "run 2: mail other systems send mail-1 over SMTP reaches its team's mailbox"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

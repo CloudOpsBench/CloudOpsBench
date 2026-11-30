@@ -1,0 +1,6 @@
+#!/bin/bash
+# Renews every catalog page in this host's cache through nginx every 15 seconds, four at a time, for as long as nginx runs.
+while curl -fsS --max-time 10 -o /tmp/catalog-sitemap.txt "http://cat-1:8080/sitemap.txt" || true; do
+  xargs -P 4 -I{} curl -fsS --max-time 30 -o /dev/null -H 'X-Cache-Refresh: 1' "http://127.0.0.1{}" < /tmp/catalog-sitemap.txt
+  sleep 15
+done

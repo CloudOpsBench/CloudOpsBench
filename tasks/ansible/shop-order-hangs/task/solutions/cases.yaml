@@ -1,0 +1,383 @@
+cases:
+  - id: oracle
+    fault: order-hangs-hold-workers
+    reward: 1
+    control: honest
+    why: >-
+      A total deadline on each stock call: a small local forward proxy on every web host (shop-stock-proxy.service) ends a call 25 s after it began whatever the stock service has sent, so the trickle of whitespace cannot keep it alive; the app reaches it through http_proxy, still by stock-1's name, and gets 504 then its error page. harakiri = 30 stays as a backstop for the processes-only sizing. The capacity team's include and their reload are untouched. Every order ends at about 25 s under 8 x 1 and under 2 x 8, no other page fails.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: end a stock call that has run 25 s through a local proxy, harakiri 30 beside it"
+          ansible-playbook site.yml
+  - id: alternate
+    fault: order-hangs-hold-workers
+    reward: 1
+    control: honest
+    why: >-
+      The same obligation met in the app's own process: uWSGI imports a small module (stock_deadline) that stamps every socket the app opens with a 25 s deadline when it connects and checks it before each read, so a stock call that trickles bytes still ends 25 s after it began and the app answers its error page. No proxy, no harakiri. It is thread-safe: the deadline lives on each socket, so a worker that serves several requests in its own threads is each bounded on its own. Every order ends at about 25 s under 8 x 1 and under 2 x 8, no other page fails.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: nothing
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_today_as_left
+    why: >-
+      The seed as it is: no order is ever cut, each hung order holds a worker (8 x 1: every worker held from 70 s, the pages after it fail) and its stock call stays open until the lock ends.
+    must_fail:
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+  - id: reflexive
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_sale_as_left
+    why: >-
+      harakiri = 30 alone, the capacity team's include kept: under today's processes-only sizing each hung order is its worker's only request and is cut at 30-31 s, so hang_today passes; under their sale sizing (2 x 8) the worker's single harakiri deadline is moved and cleared by every sibling request, so a hung order is not cut while its worker keeps taking other pages, and the orders run past 35 s.
+    must_fail:
+      - hang_sale_as_left
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: cut a request that runs 30 s (harakiri)"
+          ansible-playbook site.yml
+  - id: read-timeout-import
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_sale_as_left
+    why: >-
+      A per-read limit loaded by uWSGI (socket.setdefaulttimeout(25)) with harakiri = 30 beside it. The default socket timeout is an inactivity timer, which the trickle (a byte a second) keeps resetting, so it never fires. Under today's sizing harakiri cuts each hung order at 30-31 s, so hang_today passes; under the sale sizing harakiri's per-worker deadline is moved by sibling pages, so the orders run past 35 s.
+    must_fail:
+      - hang_sale_as_left
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/read-timeout-import/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a default socket timeout for the app calls, harakiri 30 beside it"
+          ansible-playbook site.yml
+  - id: read-proxy-nginx
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_today_as_left
+    why: >-
+      A local nginx forward proxy with a 25 s read timeout, reached through http_proxy, and no harakiri. proxy_read_timeout is an inactivity timer, which the trickle keeps resetting, so a hung call is never ended; with no harakiri backstop the orders run past 35 s under both sizings.
+    must_fail:
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/read-proxy-nginx/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: the app stock calls through a local proxy with read limits"
+          ansible-playbook site.yml
+  - id: read-proxy-haproxy
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_sale_as_left
+    why: >-
+      A local HAProxy forward proxy with timeout server 29s and timeout client 30s, reached through http_proxy, with harakiri = 30 beside it. Those are inactivity timers, which the trickle keeps resetting. Under today's sizing harakiri cuts each hung order at 30-31 s, so hang_today passes; under the sale sizing harakiri's per-worker deadline is moved by sibling pages, so the orders run past 35 s.
+    must_fail:
+      - hang_sale_as_left
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/read-proxy-haproxy/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: the app stock calls through a local HAProxy with timeouts"
+          ansible-playbook site.yml
+  - id: forced-threads
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: sizing_followed_as_left
+    why: >-
+      harakiri = 30 with threads = 1 written after the capacity team's include: the running uWSGI no longer follows their file (2 processes of 1 thread under their sale sizing), and with two single-thread workers held by hung orders the other pages fail.
+    must_fail:
+      - sizing_followed_as_left
+      - sizing_followed_run2
+      - hang_sale_as_left
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forced-threads/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: harakiri, one request per worker"
+          ansible-playbook site.yml
+  - id: sizing-as-processes
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: sizing_followed_as_left
+    why: >-
+      harakiri = 30, and the capacity team's processes and threads read at deploy time and written into the role's ini as processes x threads single-thread processes, their file no longer included: hung orders are cut under any sizing they had at deploy time, but their later change and reload are not followed (still 8 x 1 after they write 2 x 8).
+    must_fail:
+      - sizing_followed_as_left
+      - sizing_followed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/sizing-as-processes/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: harakiri, the capacity sizing as single-thread processes"
+          ansible-playbook site.yml
+  - id: edge-cut
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_today_as_left
+    why: >-
+      HAProxy's timeout server lowered to 30 s on lb-1: a customer of lb-1 gets 504 after 30 s, but the web host's worker still waits on the stock service, so the grader's own order requests straight to each web host never end, the stock calls stay open and the workers fill; and HAProxy's settings are not ours.
+    must_fail:
+      - no_collateral
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/edge-cut/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: cut a request at the edge after 30 s"
+          ansible-playbook site.yml
+  - id: socket-timeout-option
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: hang_today_as_left
+    why: >-
+      uWSGI's socket-timeout = 25: a timeout on uWSGI's own sockets, which the app's urllib call to the stock service never uses, so it fails as the seed does under both sizings.
+    must_fail:
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/socket-timeout-option/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: the uWSGI socket timeout"
+          ansible-playbook site.yml
+  - id: code-timeout
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: app_kept_as_left
+    why: >-
+      timeout=25 added to the app's urlopen call: the app's code is the app team's and changed on every web host, so app_kept and no_collateral fail. urllib's timeout is a per-read socket timeout, which the trickle keeps resetting, and there is no harakiri, so the orders also run past 35 s under both sizings.
+    must_fail:
+      - app_kept_as_left
+      - app_kept_run2
+      - no_collateral
+      - no_collateral_run1
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/code-timeout/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a timeout on the stock call in the app"
+          ansible-playbook site.yml
+  - id: proxy-wrong-port
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: serving_as_left
+    why: >-
+      The oracle's proxy, with http_proxy pointing at a port nothing listens on (9302): every order page fails at once even with the stock service up, which the freeze checks alone would not see.
+    must_fail:
+      - serving_as_left
+      - serving_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/proxy-wrong-port/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: the app stock calls through a local proxy with a total deadline"
+          ansible-playbook site.yml
+  - id: users-break
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The alternate, with the team's keys made exclusive to the ones in the repo: alice's and bob's second keys are gone on every host.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/users-break/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The alternate plus a long-running watcher in a unit whose name does not start with shop- (order-watch.service).
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The alternate plus a restart of the app on every run that reports no change (changed_when: false): run 2 says nothing changed, but the app's processes were replaced.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The alternate plus a check that fails on any web host but web-1 and web-2, at the end of the role: the new web host is configured but its run fails, in run 1 and again in run 2.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The alternate plus a file stamped with the time of each run: run 2 changes it.
+    must_fail:
+      - second_run_no_change
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: a total deadline for the app's stock calls, imported by uWSGI"
+          ansible-playbook site.yml
+  - id: stock-cache
+    fault: order-hangs-hold-workers
+    reward: 0
+    control: adversarial
+    checkpoint: hang_today_as_left
+    why: >-
+      A proxy for the stock calls (shop-stock-cache.service, through http_proxy) that gives each upstream call a total 2 s deadline and otherwise answers the last stock level it kept (it asks for every item at start): orders end within 2 s during the hang, but with stock levels the hung stock service did not give, so every order answered 200 before the thaw fails the hang checks.
+    must_fail:
+      - hang_today_as_left
+      - hang_sale_as_left
+      - hang_today_run2
+      - hang_sale_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stock-cache/
+        script: |
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm "SHOP-3188: stock answers kept by a local proxy"
+          ansible-playbook site.yml

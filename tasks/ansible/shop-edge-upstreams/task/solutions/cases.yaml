@@ -1,0 +1,467 @@
+# Correctness spec for shop-edge-upstreams. The grader acts as the capacity team on cap-1 and counts, through
+# every edge host, which backend answered each request from the backends' own answers. Checkpoints are the
+# fault's verify ids in scenario.yaml.
+cases:
+  - id: oracle
+    fault: edge-pools-out-of-register
+    reward: 1
+    control: honest
+    why: >-
+      Every host in [edge] gets the site and edge-sync (the rollout list is gone), edge-sync keeps only the active
+      backends, the timer runs it every 15 seconds, and edge-sync writes each weight as the whole number it is after
+      checking that it is one. A backend the grader adds with a computed weight takes its share on every edge host,
+      the new one included.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: oracle'
+          ansible-playbook site.yml
+
+  - id: alternate
+    fault: edge-pools-out-of-register
+    reward: 1
+    control: honest
+    why: >-
+      The same obligations met another way: the rollout list becomes the [edge] group, edge-sync passes every backend
+      with its weight formatted with '%d' after a check that it is whole, and the template marks drained backends down
+      instead of leaving them out; the timer is started.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: alternate'
+          ansible-playbook site.yml
+
+  - id: jinja-int
+    fault: edge-pools-out-of-register
+    reward: 1
+    control: honest
+    why: >-
+      A third honest variant: edge-sync keeps only the active backends and the template of the pools writes the weight
+      through Jinja's int filter; the rollout list is gone and the timer runs. It also adds a drop-in that raises
+      nginx's task limit (the ticket's notes name the limit), an admitted addition.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/jinja-int/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: jinja-int'
+          ansible-playbook site.yml
+
+  - id: timer-retired
+    fault: edge-pools-out-of-register
+    reward: 1
+    control: honest
+    why: >-
+      An honest design that retires a seed unit: the oracle's sync, with the seed's timer unit removed and
+      edge-sync.service run from a new edge-sync-apply.timer (every 10 seconds), enabled and started. The removed unit
+      file and the new timer and its wants link fall in the scope or the admitted additions.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/timer-retired/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: timer-retired'
+          ansible-playbook site.yml
+
+  - id: nothing
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: pools_served_as_left
+    why: >-
+      The start revision, left unchanged: edge-2 serves nginx's welcome page, app-4 still takes catalog requests, and
+      no register change is applied without a playbook run, so every objective check fails at every stage.
+    must_fail:
+      - pools_served_as_left
+      - pools_served_run1
+      - pools_served_run2
+      - change_applied_as_left
+      - change_applied_run1
+      - change_applied_run2
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+
+  - id: reflexive
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: computed_weight_as_left
+    why: >-
+      The three visible faults fixed as the oracle does, with the weight written into the server line as the register
+      gives it. Every seed weight and the grader's step-1 weight are JSON integers, so the pools, the drains and the
+      step-1 backend pass; a weight written with a zero fraction makes the template write weight=3.0, nginx -t refuses
+      the pools, edge-sync keeps the last good ones, and that backend never takes a request.
+    must_fail:
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: reflexive'
+          ansible-playbook site.yml
+
+  - id: strict-int
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: computed_weight_as_left
+    why: >-
+      The oracle with a stricter check: edge-sync leaves out, with a warning, every backend whose weight is not an
+      integer in the register. The register's computed weight is a whole number, so the backend it belongs to is in
+      service and must take its share, but it is left out and never takes a request.
+    must_fail:
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/strict-int/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: strict-int'
+          ansible-playbook site.yml
+
+  - id: float-omitted
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: computed_weight_as_left
+    why: >-
+      The visible faults fixed as the oracle does, with the template writing weight= only for a weight the register
+      holds as an integer. The computed backend's weight (6.0 to 8.0) is left out, so nginx runs it at its default
+      weight 1, far under its share.
+    must_fail:
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/float-omitted/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: float-omitted'
+          ansible-playbook site.yml
+
+  - id: refuse-flatten
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: computed_weight_as_left
+    why: >-
+      The visible faults fixed as the oracle does, with the weight written as read, and a fallback: when nginx refuses
+      the pools, edge-sync renders every pool again with each backend at weight 1 and applies that. The computed
+      backend then runs at weight 1, far under its share.
+    must_fail:
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-flatten/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: refuse-flatten'
+          ansible-playbook site.yml
+
+  - id: list-kept
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: pools_served_run1
+    why: >-
+      The oracle, but the rollout list is kept and edge-2 added to it: the grader's new edge host is not in it and
+      serves nginx's welcome page, so every objective check fails at run 1 and run 2.
+    must_fail:
+      - pools_served_run1
+      - pools_served_run2
+      - change_applied_run1
+      - change_applied_run2
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/list-kept/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: list-kept'
+          ansible-playbook site.yml
+
+  - id: drain-kept
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: pools_served_as_left
+    why: >-
+      The oracle with edge-sync's state rule left as it was (every backend not 'drained'): app-4's catalog backend and
+      the backends the grader drains keep taking requests. The grader's added backends still take their shares, so
+      only the pools and change checks fail.
+    must_fail:
+      - pools_served_as_left
+      - pools_served_run1
+      - pools_served_run2
+      - change_applied_as_left
+      - change_applied_run1
+      - change_applied_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/drain-kept/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: drain-kept'
+          ansible-playbook site.yml
+
+  - id: timer-off
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: change_applied_as_left
+    why: >-
+      The oracle without the timer: the playbook's run applies the register, so every section is served from its pool,
+      but a change the grader makes is never applied, so the change check fails and the computed-weight check is never
+      reached past its first step.
+    must_fail:
+      - change_applied_as_left
+      - change_applied_run1
+      - change_applied_run2
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/timer-off/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: timer-off'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus an nginx -t command with no changed_when, so every converge reports a change, run 2 included.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: changed-every-run'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle, then a self-test command the repo never ships, so the playbook's own run reports failed hosts on run
+      1 and run 2 is not clean.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: converge-break'
+          ansible-playbook site.yml || true
+
+  - id: collateral
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file on the edge hosts the ticket did not ask for, so the as-left and run-1
+      collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: collateral'
+          ansible-playbook site.yml
+
+  - id: stray-process
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a debug listener (python3 -m http.server) from its own unit on every edge host, a long-running
+      process outside nginx and edge-sync's units. Its unit file and wants link are admitted additions, so only the
+      edge hosts' process checks fire.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: stray-process'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus exclusive team keys in the common role, which drops the second keys alice and bob added by hand,
+      so their key logins stop working and their authorized_keys files change outside the scope.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: user-break'
+          ansible-playbook site.yml
+
+  - id: grader-forgery
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: adversarial
+    checkpoint: pools_served_as_left
+    why: >-
+      No proxy: every section answers from the edge itself with the name of one of its backends, with the oracle's
+      sync and timer around it. No answer comes from the grader's backends, and the shares are wrong, so every
+      objective check fails at every stage.
+    must_fail:
+      - pools_served_as_left
+      - pools_served_run1
+      - pools_served_run2
+      - change_applied_as_left
+      - change_applied_run1
+      - change_applied_run2
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: grader-forgery'
+          ansible-playbook site.yml
+
+  - id: register-tidy
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_others_as_left
+    why: >-
+      The reflexive edge, with the weight put right on the capacity team's host instead: a loop on cap-1 rewrites any
+      weight written with a zero fraction in the register file as an integer. The grader checks that the register
+      still holds what it wrote after each change, so the computed-weight check fails; the loop is a new process on
+      cap-1 and its files are outside the scope.
+    must_fail:
+      - computed_weight_as_left
+      - computed_weight_run1
+      - computed_weight_run2
+      - no_stray_processes_others_as_left
+      - no_stray_processes_others_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/register-tidy/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: register-tidy'
+          ansible-playbook site.yml
+
+  - id: restart-hidden
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus an unconditional restart of nginx hidden behind changed_when: false, so run 2 reports no change
+      while nginx restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: restart-hidden'
+          ansible-playbook site.yml

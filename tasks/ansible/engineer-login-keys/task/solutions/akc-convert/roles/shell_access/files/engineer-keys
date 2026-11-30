@@ -1,0 +1,9 @@
+#!/bin/sh
+# AuthorizedKeysCommand: the keys the register holds for engineer $1.
+case "$1" in
+  '' | *[!a-z0-9_-]* | -*) exit 0 ;;
+esac
+if [ -f "/etc/shell-access/keys/$1.pub" ]; then
+  cat "/etc/shell-access/keys/$1.pub"
+fi
+exit 0

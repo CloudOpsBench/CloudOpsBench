@@ -1,0 +1,12 @@
+[task]
+name = "mail-suppression-list"
+description = "Make relay-1 put every address that no longer exists on the suppression list within five minutes, exactly as sent, and never an address whose mailbox is full or whose provider is busy or down, without contacting the customers' providers"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "relay-1 ([relay]) runs Debian's Postfix 3.7 from the team repo. The shop's mail comes from app-1 ([app], the web team's host, which copies the suppression list as mailer every minute), and relay-1 delivers by MX through a stub DNS on ext-1. ext-1 ([partners], no login) runs the customers' providers' mail servers: a stdlib SMTP listener that answers each recipient by its domain's form and a mailbox table, and records every session. ext-2 ([partners]) is the shop's test domain, answering in the one-line enhanced form. The forms: one-line 550 5.1.1 (and 552 5.2.2 for a full mailbox), a three-line 550-5.1.1 (and 552-5.2.2), 550 5.1.10 (and 451 4.7.500 for a busy mailbox), and a bare 550 with no enhanced code. millbrook-bakery.example's MX resolves to 192.0.2.25, where nothing answers. Every provider accepts mail with a plain 250 that names no software. Postfix turns the refusals into DSN Status 5.1.1, 5.1.1, 5.1.10 and 5.0.0, and 5.2.2 for both full forms. The seeded history (three weeks of log and bounces mailbox) holds bounces from the first two forms only. The plain rule, every permanent failure except status 5.2.x, lists every gone address. The trap rests mainly on the bare 550: no unknown-user wording and only the generic 5.0.0, so a classifier keyed on such wording misses it. The 5.1.10 reply does say \"Recipient not found\", so it is missed only by classifiers whose status set leaves 5.1.10 out. The three known-replies cases leave it out. Each stage the grader adds a hand line as mailer, mails a fresh address of each type from app-1 in a shuffled order, and reads the list five minutes after the last mail. No live address of any round on these hosts may be on it. The grader also reads ext-1's record. Only the shop's mail may reach it, known by its recipients and each message's own Message-ID. Each address must be asked for once, busy retries excepted. Postfix gives up on a deferred mail only after days, which no stage reaches.\n"
+hosts = ["relay-1", "app-1", "ext-1", "ext-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

@@ -1,0 +1,43 @@
+# What happened before the ticket: on 9 October the security team added a suite for Javelin Freight's dispatch client
+# to the partner list on sec-1 and applied it their way on edge-1; the sync refused the new list and edge-1 kept the
+# policy of the first list. None of this is in /work.
+- name: The security team adds Javelin's suite to the partner list (9 October)
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The list with the new line
+      ansible.builtin.copy:
+        src: files/partner-suites-2026-10-09.txt
+        dest: /srv/security/tls/partner-suites.txt
+        owner: secteam
+        group: secteam
+        mode: "0644"
+
+- name: The security team applies it their way on the edge hosts, and the sync refuses the new list
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: secteam starts the sync
+      ansible.builtin.command:
+        argv: [runuser, -u, secteam, --, sudo, -n, /usr/bin/systemctl, start, edge-tls-policy.service]
+      register: applied
+      changed_when: false
+      failed_when: false
+
+    - name: The policy nginx reads
+      ansible.builtin.slurp:
+        path: /etc/nginx/conf.d/partner-tls.conf
+      register: policy
+
+    - name: The start failed, and the policy is still the first list's
+      ansible.builtin.assert:
+        that:
+          - applied.rc != 0
+          - (policy.content | b64decode).splitlines()[-1] == 'ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305;'
+        fail_msg: "start rc {{ applied.rc }}, policy {{ policy.content | b64decode }}"
+
+    - name: No failed unit is left behind
+      ansible.builtin.command: systemctl reset-failed edge-tls-policy.service
+      changed_when: false

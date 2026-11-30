@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""hr-export TEAM: writes the people team's list of TEAM from HR's members, one login per line on stdin."""
+import os
+import sys
+import tempfile
+
+FOLDER = "/srv/people/groups"
+
+team = sys.argv[1]
+logins = [line.strip() for line in sys.stdin if line.strip()]
+text = "# %s: maintained by the people team, do not edit\n" % team + "".join(login + "\n" for login in logins)
+fd, tmp = tempfile.mkstemp(prefix=".%s." % team, dir=FOLDER)
+with os.fdopen(fd, "w") as fh:
+    fh.write(text)
+os.chmod(tmp, 0o644)
+os.replace(tmp, os.path.join(FOLDER, team + ".list"))

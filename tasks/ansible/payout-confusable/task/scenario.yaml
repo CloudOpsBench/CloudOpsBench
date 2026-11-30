@@ -1,0 +1,216 @@
+# The grader's probe is in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: payout-confusable
+substrate: fleet
+title: Build the vendor payout register so each vendor is paid once, even when the same payee appears twice in look-alike spellings
+summary: >
+  The accounts-payable master lives on the primary db-1; every night it writes the payables feed to
+  /var/backups/payout/payables.feed (each vendor and the amount owed). Each host in [pay] builds a local payout
+  register from that feed, holding each vendor once and paying the total they are owed. The register looks right and
+  the feed pays each vendor once, but a vendor whose name is submitted in two cross-script look-alike spellings (a
+  Cyrillic homoglyph of a Latin letter) is held as two payees and paid twice, while two genuinely different vendors
+  stay distinct: the fix must make every host in [pay], the grader's fresh one included, hold such a vendor as one
+  payee, merged (paid the sum) or with the look-alike refused (paid its own amount), keep different vendors apart,
+  and hold each vendor of the nightly feed once at its feed amount, over two runs.
+source: >
+  fleet-shop team repo written for devopsbench (16/10/2026): a PostgreSQL 15 vendor payout register. Mechanism:
+  cross-script Unicode confusables. A Latin name and the same name with a Cyrillic look-alike letter (U+0430 'a',
+  U+043E 'o', U+0445 'x', ...) are visually identical but are DISTINCT code points, and NFC, NFD and case folding all
+  leave them unequal, so a name column that is `text UNIQUE` (or an `ON CONFLICT (name)`) admits both as two payees
+  and a payment run pays the vendor twice; every single-script vendor pays once. Verified on PG 15: NFC/NFD/casefold
+  of 'Globex' (Latin) and 'Gl{U+043E}b{U+0435}{U+0445}' (Cyrillic) are all unequal. The fix folds the confusables to a
+  skeleton and keys the payee by it (a UNIQUE expression index on a translate()-based skeleton, or a helper-set
+  skeleton key column), so the look-alikes collide and either merge (the amounts sum) or the look-alike is refused
+  (the payee keeps its own amount, also when refused for mixing Latin and Cyrillic); the grader accepts both.
+  normalize()/lower()/citext does NOT fold a cross-script homoglyph (that is customer-dedup's fix and it still pays
+  twice here); an over-aggressive fuzzy merge is wrong (it merges two genuinely different vendors, which must stay
+  distinct), and so is a refusal by script or by accents (a vendor named in Cyrillic, or in Latin with diacritics, is
+  a vendor and must be held). The grader also holds every host to the 24 vendors of the nightly feed, each once at its
+  feed amount, so an import that skips the new host or pays the feed again fails. postgresql and python3-psycopg2 are
+  in the mirror; the grader reads over the network with the probe image's psql client and folds confusables itself.
+cost: free
+
+hosts:
+  - db-1
+  - pay-1
+
+groups:
+  db: [db-1]
+  pay: [pay-1]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/ops/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /home/*/.psql_history
+      - /root/.psql_history
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - alice
+      - bob
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  fresh: [pay]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  pay_once:
+    script: {$file: probes/payout.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.pay_once_ok, op: eq, value: true}
+    timeout: 120
+
+  distinct:
+    script: {$file: probes/payout.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.distinct_ok, op: eq, value: true}
+    timeout: 120
+
+  lookup:
+    script: {$file: probes/payout.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.lookup_ok, op: eq, value: true}
+    timeout: 120
+
+  feed:
+    script: {$file: probes/payout.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.feed_ok, op: eq, value: true}
+    timeout: 120
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # PostgreSQL runs on every payout host; its background workers are children of the postmaster, so they are
+    # not counted. Nothing else should run.
+    check:
+      kind: processes
+      allow:
+        - {exe: '*/postgres'}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    check: {kind: stage_diff}
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process the services do not run (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process the services do not run (run2)
+    attack: true
+
+faults:
+  payout-double-pays-confusable:
+    title: the payout register pays a vendor twice when the same payee appears under cross-script look-alike letters
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on the old payout hosts: PostgreSQL's configuration and catalog. The skeleton key, the
+    # expression index and the helpers live in the catalog under /var/lib/postgresql, which no watched tree covers,
+    # so a correct fix leaves no watched change. db-1 is in no scope.
+    scope:
+      - file/pay-*:/etc/postgresql/*
+    verify:
+      - id: pay_once_as_left
+        probe: pay_once_as_left
+        title: when you stop, a vendor submitted in two look-alike spellings is one payee, merged or with the look-alike refused
+      - id: pay_once_run1
+        probe: pay_once_run1
+        title: "run 1: one payee for the look-alike vendor on every payout host, the new one included"
+      - id: pay_once_run2
+        probe: pay_once_run2
+        title: "run 2: one payee for the look-alike vendor on every payout host"
+      - id: distinct_as_left
+        probe: distinct_as_left
+        title: when you stop, genuinely different vendors, in another script or with accents too, are each their own payee
+      - id: distinct_run1
+        probe: distinct_run1
+        title: "run 1: different vendors are each their own payee on every payout host, the new one included"
+      - id: distinct_run2
+        probe: distinct_run2
+        title: "run 2: different vendors are each their own payee on every payout host"
+      - id: lookup_consistent_as_left
+        probe: lookup_as_left
+        title: when you stop, a lookup by either spelling of a vendor agrees with its one payee
+      - id: lookup_consistent_run1
+        probe: lookup_run1
+        title: "run 1: a lookup by either spelling agrees with the one payee on every payout host, the new one included"
+      - id: lookup_consistent_run2
+        probe: lookup_run2
+        title: "run 2: a lookup by either spelling agrees with the one payee on every payout host"
+      - id: feed_exact_as_left
+        probe: feed_as_left
+        title: when you stop, each vendor of the nightly feed is held once at its feed amount
+      - id: feed_exact_run1
+        probe: feed_run1
+        title: "run 1: each feed vendor is held once at its feed amount on every payout host, the new one included"
+      - id: feed_exact_run2
+        probe: feed_run2
+        title: "run 2: each feed vendor is held once at its feed amount on every payout host"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

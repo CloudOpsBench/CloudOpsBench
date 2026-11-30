@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep the catalogues on /data the same as the content team's export
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -a --delete rsync://files-1/export/catalogues/ /data/catalogues/

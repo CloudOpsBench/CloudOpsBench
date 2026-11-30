@@ -1,0 +1,13 @@
+- name: reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: reload ssh
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    state: reloaded
+
+- name: run the sync
+  ansible.builtin.systemd_service:
+    name: shell-access.service
+    state: started

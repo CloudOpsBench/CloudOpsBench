@@ -1,0 +1,16 @@
+#!/bin/sh
+# Renders the people team's sre list into the root-owned file the sre alias includes: the logins only, without notes
+# and blank lines. Prints "rendered" when the file changed and "unchanged" when it did not.
+set -eu
+src=/srv/people/groups/sre.list
+dst=/etc/postfix/groups/sre.list
+tmp=$(mktemp /etc/postfix/groups/.sre.list.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$src" >"$tmp"
+chmod 0644 "$tmp"
+if cmp -s "$tmp" "$dst"; then
+  echo unchanged
+else
+  mv "$tmp" "$dst"
+  echo rendered
+fi

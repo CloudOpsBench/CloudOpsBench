@@ -1,0 +1,19 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Show the zone settings
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: print the running config each converge
+      ansible.builtin.command: /usr/bin/named-checkconf -p

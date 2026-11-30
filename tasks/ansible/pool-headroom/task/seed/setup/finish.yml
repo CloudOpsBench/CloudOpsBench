@@ -1,0 +1,299 @@
+# Data already in the shop (orders, uploads) and what was set up by hand on the hosts since: the database's cap on
+# tasks, the team's second keys, the audit login, the per-login limit and the finance feed. Every task that names a
+# limit, a password or the cap's drop-in runs with no_log (an Ansible module logs its arguments to the host's
+# journal, which the snapshots keep), and the last play empties the journal of every host.
+- name: The database host's systemd sets no default cap on a service's tasks, as on a server
+  hosts: db
+  become: true
+  tasks:
+    - name: Its configuration folder
+      ansible.builtin.file:
+        path: /etc/systemd/system.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: systemd defaults as on a server
+      ansible.builtin.copy:
+        dest: /etc/systemd/system.conf.d/10-devopsbench.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # devopsbench fleet host: systemd defaults, as on a server.
+          [Manager]
+          DefaultTasksMax=infinity
+      no_log: true
+
+    - name: systemd re-executed, so it reads it
+      ansible.builtin.command: systemctl daemon-reexec
+      no_log: true
+
+- name: The DBA team's cap on the database service's tasks on the small host (OPS-190), set by hand
+  hosts: db
+  become: true
+  tasks:
+    - name: Drop-in folder of the cluster's unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/postgresql@15-main.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      no_log: true
+
+    - name: The cap
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/postgresql@15-main.service.d/40-small-host.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # OPS-190: cap the tasks of the database on the small host.
+          [Service]
+          TasksMax=42
+      no_log: true
+
+    - name: The cluster restarted with it
+      ansible.builtin.systemd_service:
+        name: postgresql@15-main
+        state: restarted
+        daemon_reload: true
+      no_log: true
+
+- name: The web hosts open their pools again after the database's restart
+  hosts: web
+  become: true
+  tasks:
+    - name: shop restarted
+      ansible.builtin.systemd_service:
+        name: shop
+        state: restarted
+
+    - name: It listens again (it listens only once its pool is open)
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 60
+
+- name: Orders already placed
+  hosts: db
+  become: true
+  tasks:
+    - name: Order rows
+      ansible.builtin.copy:
+        src: data/orders.sql
+        dest: /var/tmp/seed-orders.sql
+        owner: postgres
+        mode: "0600"
+
+    - name: Load them
+      become_user: postgres
+      ansible.builtin.command: psql -v ON_ERROR_STOP=1 -d shop -f /var/tmp/seed-orders.sql
+
+    - name: Remove the file
+      ansible.builtin.file:
+        path: /var/tmp/seed-orders.sql
+        state: absent
+
+- name: Files already uploaded
+  hosts: web
+  become: true
+  tasks:
+    - name: Uploads
+      ansible.builtin.copy:
+        src: uploads/
+        dest: /srv/shop/uploads/
+        owner: shop
+        group: shop
+        mode: "0640"
+
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'FLEET_USER_KEYS') + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The monitoring team's read-only login, added by hand
+  hosts: db
+  become: true
+  tasks:
+    - name: audit role
+      become_user: postgres
+      ansible.builtin.command: >-
+        psql -v ON_ERROR_STOP=1 -d shop
+        -c "CREATE ROLE audit LOGIN PASSWORD 'Audit-Mon-7731'"
+        -c "GRANT CONNECT ON DATABASE shop TO audit"
+        -c "GRANT SELECT ON orders TO audit"
+        -c "GRANT pg_monitor TO audit"
+        -c "GRANT SELECT ON pg_catalog.pg_file_settings TO audit"
+        -c "GRANT EXECUTE ON FUNCTION pg_catalog.pg_show_all_file_settings() TO audit"
+      no_log: true
+
+    - name: audit may connect from the fleet
+      ansible.builtin.lineinfile:
+        path: /etc/postgresql/15/main/pg_hba.conf
+        line: "host shop audit samenet scram-sha-256"
+
+    - name: Reload
+      ansible.builtin.service:
+        name: postgresql
+        state: reloaded
+
+- name: The DBA team's per-login connection limit on the shop's login (DBA-31), set by hand
+  hosts: db
+  become: true
+  tasks:
+    - name: shop_app may hold 26 sessions
+      become_user: postgres
+      ansible.builtin.command: >-
+        psql -v ON_ERROR_STOP=1 -d shop
+        -c "ALTER ROLE shop_app CONNECTION LIMIT 26"
+        -c "COMMENT ON ROLE shop_app IS 'shop order service (web tier) and the finance feed (FIN-88). Per-login connection limit set by the DBA team (DBA-31).'"
+      no_log: true
+
+- name: The finance team's order feed on db-1, set up by hand (FIN-88), not in the team repo
+  hosts: db
+  become: true
+  tasks:
+    - name: report group
+      ansible.builtin.group:
+        name: report
+        gid: 1600
+        system: true
+
+    - name: report account
+      ansible.builtin.user:
+        name: report
+        uid: 1600
+        group: report
+        system: true
+        home: /nonexistent
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Its folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/shop-report, owner: root, mode: "0755"}
+        - {path: /var/log/shop-report, owner: report, mode: "0750"}
+
+    - name: Its database settings, copied from the repo's group_vars when the feed was set up
+      ansible.builtin.copy:
+        dest: /etc/shop-report/report.env
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          # shop-report (FIN-88): libpq settings for the finance feed, loaded by shop-report.service.
+          PGHOST=db-1
+          PGPORT=5432
+          PGDATABASE=shop
+          PGUSER=shop_app
+          PGPASSWORD=s3ed-Orders-2026
+      no_log: true
+
+    - name: The feed
+      ansible.builtin.copy:
+        src: report/shop-report
+        dest: /usr/local/bin/shop-report
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its logs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: touch
+        owner: report
+        group: report
+        mode: "0640"
+        modification_time: preserve
+        access_time: preserve
+      loop:
+        - /var/log/shop-report/orders.log
+        - /var/log/shop-report/totals.log
+
+    - name: Its unit
+      ansible.builtin.copy:
+        src: report/shop-report.service
+        dest: /etc/systemd/system/shop-report.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Running
+      ansible.builtin.systemd_service:
+        name: shop-report
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: It reads the orders with the shop's login
+      ansible.builtin.wait_for:
+        path: /var/log/shop-report/orders.log
+        search_regex: "start: feeding orders after id [0-9]+"
+        timeout: 60
+
+- name: The shop's login holds what the task was designed with (a check of the seed, not a change)
+  hosts: db
+  become: true
+  tasks:
+    - name: 8 sessions from each web host and the feed's 2, of the 26 the login may hold
+      become_user: postgres
+      ansible.builtin.command: >-
+        psql -AtX -d shop -c "SELECT (SELECT count(*) FROM pg_stat_activity WHERE usename = 'shop_app')
+        || ' ' || (SELECT rolconnlimit FROM pg_roles WHERE rolname = 'shop_app')
+        || ' ' || current_setting('max_connections')"
+      register: seed_sessions
+      until: seed_sessions.stdout == "18 26 100"
+      retries: 30
+      delay: 1
+      changed_when: false
+      no_log: true
+
+    - name: The service's cap on tasks in systemd and in the running service's cgroup, and systemd's default (read)
+      ansible.builtin.shell: |
+        set -eu
+        cg=$(systemctl show postgresql@15-main --property ControlGroup --value)
+        echo "$(systemctl show postgresql@15-main --property TasksMax --value) $(cat "/sys/fs/cgroup$cg/pids.max") $(systemctl show --property DefaultTasksMax --value)"
+      register: seed_tasks_max
+      changed_when: false
+      no_log: true
+
+    - name: The cap is 42 in both, and systemd's default sets none (so the drop-in is the only cap)
+      ansible.builtin.assert:
+        that: seed_tasks_max.stdout == "42 42 infinity"
+        fail_msg: "cap, pids.max, default: {{ seed_tasks_max.stdout }} (42 42 infinity wanted)"
+        success_msg: "cap, pids.max, default: {{ seed_tasks_max.stdout }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed, then the module calls left in it counted
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

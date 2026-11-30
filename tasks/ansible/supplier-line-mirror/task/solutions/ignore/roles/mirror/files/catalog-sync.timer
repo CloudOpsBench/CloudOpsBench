@@ -1,0 +1,10 @@
+[Unit]
+Description=Follow Varga's catalogue
+
+[Timer]
+OnActiveSec=10s
+OnUnitActiveSec=45s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

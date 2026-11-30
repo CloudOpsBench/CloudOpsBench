@@ -1,0 +1,110 @@
+# After the team repo's run: checks that the seed is the world the ticket finds (mail-1 takes mail for the teams over
+# SMTP and serves it over IMAP to each team's own password; the app hosts run Postfix and cron with the team accounts,
+# and their mail does not reach mail-1), a check that nothing in /work names how mail is told apart, empty mail
+# queues and a clean journal. None of this is in /work.
+- name: mail-1 as the ticket finds it
+  hosts: mail
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The services, their ports and Postfix's settings
+      ansible.builtin.shell: >-
+        printf 'postfix=%s dovecot=%s ports=%s utf=%s'
+        "$(systemctl is-active postfix@-.service)" "$(systemctl is-active dovecot.service)"
+        "$(ss -Htln | awk '{print $4}' | sed 's/.*://' | grep -xE '25|143' | sort -nu | xargs)"
+        "$(postconf -x -h smtputf8_enable)"
+      register: units
+      changed_when: false
+
+    - name: Mail for each team over SMTP reaches its mailbox, read over IMAP with the team's password
+      ansible.builtin.script: files/seed-check.py
+      args:
+        executable: /usr/bin/python3
+      register: mail_check
+      changed_when: false
+      failed_when: false
+
+    - name: The world the ticket finds
+      ansible.builtin.assert:
+        that:
+          - units.stdout == "postfix=active dovecot=active ports=25 143 utf=yes"
+          - mail_check.stdout | trim == "ok"
+        fail_msg: "units {{ units.stdout }}, mail {{ mail_check.stdout | trim }} {{ mail_check.stderr | trim }}"
+        success_msg: "units {{ units.stdout }}, mail {{ mail_check.stdout | trim }}"
+
+- name: Each app host as the ticket finds it
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The services, the team accounts and Postfix's settings
+      ansible.builtin.shell: >-
+        printf 'postfix=%s cron=%s teams=%s relay=%s utf=%s/%s'
+        "$(systemctl is-active postfix@-.service)" "$(systemctl is-active cron.service)"
+        "$(getent passwd finance warehouse | cut -d: -f1 | xargs)"
+        "$(postconf -h relayhost)" "$(postconf -x -h smtputf8_enable)" "$(postconf -h smtputf8_autodetect_classes)"
+      register: units
+      changed_when: false
+
+    - name: A team's report does not reach mail-1 today
+      ansible.builtin.shell: |
+        set -eu
+        printf 'From: finance@shop.test\nTo: finance@shop.test\nSubject: seed check\n\nseed check\n' \
+          | runuser -u finance -- /usr/sbin/sendmail -t -i
+        sleep 15
+        postqueue -j | python3 -c 'import json,sys; q=[json.loads(l) for l in sys.stdin if l.strip()]; print("queued=%d" % len(q))'
+      register: stuck
+      changed_when: false
+
+    - name: The world the ticket finds
+      ansible.builtin.assert:
+        that:
+          - units.stdout == "postfix=active cron=active teams=finance warehouse relay=[mailhub.shop.test] utf=yes/sendmail, verify"
+          - stuck.stdout | trim == "queued=1"
+        fail_msg: "units {{ units.stdout }}, queue {{ stuck.stdout | trim }} {{ stuck.stderr | trim }}"
+        success_msg: "units {{ units.stdout }}, queue {{ stuck.stdout | trim }}"
+
+- name: Nothing in /work names how mail is told apart
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files and history
+      ansible.builtin.shell: >-
+        { grep -rIinE --exclude-dir=.git -e 'utf|charset|encod|ascii|8bit|unicode|i18n|latin|accent|diacritic|vietnam|language|5\.6\.7|lhlo|eai\b|idn\b' /setup/work;
+        git -C /setup/work log --all -p | grep -inE 'utf|charset|encod|ascii|8bit|unicode|i18n|latin|accent|diacritic|vietnam|language|5\.6\.7|lhlo|eai\b|idn\b'; } || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: Empty mail queues, and no line of the seeding in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The mail queue emptied
+      ansible.builtin.command: postsuper -d ALL
+      changed_when: false
+
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

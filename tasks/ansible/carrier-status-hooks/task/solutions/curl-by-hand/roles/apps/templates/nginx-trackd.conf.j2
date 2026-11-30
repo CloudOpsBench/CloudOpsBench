@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/apps). nginx in front of trackd on {{ inventory_hostname }}.
+server {
+    listen {{ trackd_port }};
+    location / {
+        proxy_pass http://127.0.0.1:{{ trackd_uwsgi_port }};
+        proxy_set_header Host $host;
+    }
+}

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+. /etc/default/shop-deploy
+top=/srv/shop
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsS --max-time 30 -o "$work/index.txt" "$RELEASE_URL/index.txt"
+set -- $(grep -v '^#' "$work/index.txt" | sed '/^[[:space:]]*$/d' | tail -n 1)
+version=$1; file=$2; sum=$3
+dest="$top/releases/$version"
+if [ ! -d "$dest" ]; then
+  curl -fsS --max-time 300 -o "$work/$file" "$RELEASE_URL/$file"
+  echo "$sum  $work/$file" | sha256sum -c --quiet -
+  rm -rf "$top/releases/.incoming"; mkdir "$top/releases/.incoming"
+  tar -xpzf "$work/$file" -C "$top/releases/.incoming"
+  chown -R deploy:shopteam "$top/releases/.incoming"
+  mv -T "$top/releases/.incoming" "$dest"
+fi
+ln -sfn "releases/$version" "$top/.current.new"
+mv -T "$top/.current.new" "$top/current"
+chown -h deploy:shopteam "$top/current"

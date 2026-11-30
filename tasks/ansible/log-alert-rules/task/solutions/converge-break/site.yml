@@ -1,0 +1,36 @@
+---
+- name: The security team's access on every app and log host
+  hosts: app:logs
+  become: true
+  gather_facts: false
+  roles:
+    - secops_access
+
+- name: Every app host runs the log service
+  hosts: app
+  become: true
+  gather_facts: false
+  roles:
+    - app_base
+
+- name: Central log host and the security team's alerts
+  hosts: logs
+  become: true
+  gather_facts: false
+  roles:
+    - logs
+
+- name: Point app hosts at the central log host
+  hosts: app
+  become: true
+  gather_facts: false
+  roles:
+    - app_forward
+
+- name: Self-test the alerting
+  hosts: logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: run the alert self-test
+      ansible.builtin.command: /usr/local/sbin/alert-selftest

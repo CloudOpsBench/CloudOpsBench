@@ -1,0 +1,13 @@
+# The shop site (roles/shopfront). Managed by Ansible.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location /catalog/ {
+        alias /srv/www/catalog/;
+    }
+
+    location / {
+        return 404;
+    }
+}

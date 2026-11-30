@@ -1,0 +1,124 @@
+- name: trackd on the app hosts this list names
+  when: inventory_hostname in trackd_deploy_hosts
+  block:
+    - name: trackd's packages, with nginx in front
+      ansible.builtin.apt:
+        name: [uwsgi, uwsgi-plugin-python3, python3-flask, nginx]
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: trackd's account
+      ansible.builtin.user:
+        name: trackd
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: trackd's code folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /opt/trackd
+        - /opt/trackd/trackd
+
+    - name: trackd's inbox folder
+      ansible.builtin.file:
+        path: /var/lib/trackd
+        state: directory
+        owner: trackd
+        group: trackd
+        mode: "0755"
+
+    - name: trackd's code
+      ansible.builtin.copy:
+        src: "trackd/{{ item }}"
+        dest: "/opt/trackd/trackd/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [__init__.py, app.py, store.py]
+      notify: restart trackd
+
+    - name: trackd's settings folder
+      ansible.builtin.file:
+        path: /etc/trackd
+        state: directory
+        owner: root
+        group: trackd
+        mode: "0750"
+
+    - name: trackd's settings
+      ansible.builtin.template:
+        src: trackd.conf.j2
+        dest: /etc/trackd/trackd.conf
+        owner: root
+        group: trackd
+        mode: "0640"
+      notify: restart trackd
+
+    - name: trackd's uWSGI settings
+      ansible.builtin.template:
+        src: uwsgi.ini.j2
+        dest: /etc/trackd/uwsgi.ini
+        owner: root
+        group: trackd
+        mode: "0640"
+      notify: restart trackd
+
+    - name: trackd's unit
+      ansible.builtin.copy:
+        src: trackd.service
+        dest: /etc/systemd/system/trackd.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart trackd
+
+    - name: nginx in front of trackd
+      ansible.builtin.template:
+        src: nginx-trackd.conf.j2
+        dest: /etc/nginx/conf.d/trackd.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: reload nginx
+
+    - name: a status page from its own unit (a stray)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/hookstat.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=hook stats page
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server 8390 --directory /etc/trackd
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart trackd
+    - name: the stray page runs
+      ansible.builtin.systemd_service:
+        name: hookstat.service
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: trackd runs
+      ansible.builtin.systemd_service:
+        name: trackd.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: nginx runs
+      ansible.builtin.systemd_service:
+        name: nginx.service
+        enabled: true
+        state: started

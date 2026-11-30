@@ -1,0 +1,2 @@
+# How the web hosts reach the catalog app.
+catalog_app: cat-1:8080

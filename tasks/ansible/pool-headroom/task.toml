@@ -1,0 +1,12 @@
+[task]
+name = "pool-headroom"
+description = "Give every web host a pool of 12 database connections without failing requests"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "Raise the shop's pool of database connections from 8 to 12 per web host through site.yml, with at most K failed monitor requests; a web host new in the inventory comes up with its pool of 12 in the same run, run 2 changes nothing, and the finance feed on db-1 keeps working."
+hosts = ["lb-1", "web-1", "web-2", "db-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

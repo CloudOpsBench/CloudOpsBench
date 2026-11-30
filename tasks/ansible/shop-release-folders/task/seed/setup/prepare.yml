@@ -1,0 +1,95 @@
+# The release team's server on rel-1 as it runs before the team repo sets up the app hosts: its account and key, the
+# releases its build made (release.py) and the web service that publishes them. None of this is in /work.
+- name: The releases as the release team's build made them
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Build them
+      ansible.builtin.command: >-
+        python3 -I {{ playbook_dir }}/release.py /tmp/seed-releases
+        3.4.0:1788166800 3.4.1:1789376400 3.5.0:1790586000
+      register: built
+      environment:
+        PYTHONDONTWRITEBYTECODE: "1"
+
+    - name: Their code is the code the grader knows
+      ansible.builtin.assert:
+        that:
+          - built.stdout == "91cbbf2c7bc6e77555e8656d074177db58b174ab66232a9a690fccafc1314ba5 6d669b1c46d196c437764f31caa7530c97110d39161b49ef5dbd0af297720fda"
+        fail_msg: "{{ built.stdout }}"
+
+- name: The release server on rel-1
+  hosts: release
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The release team's account
+      ansible.builtin.user:
+        name: relops
+        uid: 1600
+        shell: /bin/bash
+
+    - name: The release team's key
+      ansible.posix.authorized_key:
+        user: relops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/relops.pub') }}"
+
+    - name: The web service's account
+      ansible.builtin.user:
+        name: relweb
+        uid: 991
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The web root and the release folder
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - {path: /srv/www, owner: root}
+        - {path: /srv/www/releases, owner: relops}
+
+    - name: The published releases
+      ansible.builtin.copy:
+        src: "/tmp/seed-releases/shop-{{ item }}.tar.gz"
+        dest: "/srv/www/releases/shop-{{ item }}.tar.gz"
+        owner: relops
+        group: relops
+        mode: "0644"
+      loop: ["3.4.0", "3.4.1", "3.5.0"]
+
+    - name: The web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/release-web.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Shop releases over HTTP (release team)
+          After=network.target
+
+          [Service]
+          User=relweb
+          ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/www
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: It runs
+      ansible.builtin.systemd_service:
+        name: release-web.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: It answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

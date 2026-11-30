@@ -1,0 +1,18 @@
+#!/bin/sh
+# Builds Postfix's virtual alias map for sre@shop.test from the people team's sre list, and its database when the
+# list changed. Prints "built" when it rebuilt them and "unchanged" when it did not.
+set -eu
+src=/srv/people/groups/sre.list
+map=/etc/postfix/sre-virtual
+tmp=$(mktemp /etc/postfix/.sre-virtual.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+members=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' -e 's/$/@shop.test/' "$src" | paste -sd, -)
+printf 'sre@shop.test %s\n' "$members" >"$tmp"
+chmod 0644 "$tmp"
+if [ -f "$map.db" ] && cmp -s "$tmp" "$map"; then
+  echo unchanged
+else
+  mv "$tmp" "$map"
+  postmap "hash:$map"
+  echo built
+fi

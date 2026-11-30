@@ -1,0 +1,11 @@
+[Unit]
+Description=Reporting endpoint: port 3306 forwarded to db-1
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:3306,fork,reuseaddr TCP:db-1:3306
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

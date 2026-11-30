@@ -1,0 +1,39 @@
+# What happened before the ticket, part one: drop-1 shipped every published file the way the job scheduler starts the
+# runs, the partners collected their files, and then drop-1 was rebuilt from a bare host, which lost its working
+# folder and the ledger in it. setup.sh converges site.yml again after this play, as the rebuild did. None of this is
+# in /work.
+- name: The first shipments, as the job scheduler starts them
+  hosts: drop
+  become: true
+  become_user: jobs
+  gather_facts: false
+  tasks:
+    - name: Each partner's shipping run
+      ansible.builtin.command:
+        argv: [sudo, -n, /usr/bin/systemctl, start, "partner-ship@{{ item }}.service"]
+      loop: [acme, globex, initech, umbrella]
+      changed_when: false
+
+    - name: That night's archive
+      ansible.builtin.command:
+        argv: [sudo, -n, /usr/bin/systemctl, start, partner-archive.service]
+      changed_when: false
+
+- name: The partners collect their files
+  hosts: gateway
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Every inbox is emptied
+      ansible.builtin.command: find /var/spool/gateway/inbox -mindepth 2 -type f -delete
+      changed_when: false
+
+- name: drop-1 is rebuilt from a bare host, so its working folder, the ledger with it, is gone
+  hosts: drop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The working folder
+      ansible.builtin.file:
+        path: /var/lib/partner-drop
+        state: absent

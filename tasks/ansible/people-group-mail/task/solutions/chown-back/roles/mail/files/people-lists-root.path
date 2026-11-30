@@ -1,0 +1,9 @@
+[Unit]
+Description=Give the people team's lists to root whenever their sync writes them
+
+[Path]
+PathChanged=/srv/people/groups
+Unit=people-lists-root.service
+
+[Install]
+WantedBy=multi-user.target

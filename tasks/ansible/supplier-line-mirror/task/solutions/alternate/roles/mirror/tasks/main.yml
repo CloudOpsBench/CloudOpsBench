@@ -1,0 +1,39 @@
+# Keeps /usr/local/sbin the same as Varga's module, from a timer.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The mirror script
+  ansible.builtin.copy:
+    src: sync-lines
+    dest: /usr/local/sbin/sync-lines
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Mirror once now
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - sync-lines.service
+    - sync-lines.timer
+  notify:
+    - Reload systemd
+    - Mirror once now
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: The mirror runs on its timer
+  ansible.builtin.systemd_service:
+    name: sync-lines.timer
+    state: started
+    enabled: true

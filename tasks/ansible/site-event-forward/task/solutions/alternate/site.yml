@@ -1,0 +1,32 @@
+# Converge the warehouse brokers: common setup, the site brokers, then mq-central, which pulls from them.
+- name: Common setup
+  hosts: sites:central
+  become: true
+  roles:
+    - common
+
+- name: RabbitMQ on the site brokers
+  hosts: sites
+  become: true
+  roles:
+    - broker
+
+- name: RabbitMQ on mq-central
+  hosts: central
+  become: true
+  roles:
+    - broker
+
+- name: A marked event goes through on each site, one site at a time
+  hosts: sites
+  become: true
+  serial: 1
+  tasks:
+    - name: forward-smoke
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/forward-smoke]
+      environment:
+        SMOKE_SITE_PASSWORD: "{{ (rabbitmq_logins | selectattr('name', 'equalto', 'admin') | first).password }}"
+        SMOKE_CENTRAL_PASSWORD: "{{ central_fwd_password }}"
+      changed_when: false
+      no_log: true

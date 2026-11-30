@@ -1,0 +1,15 @@
+[Unit]
+Description=The stock team's stock service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stock
+Group=stock
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I -S /opt/stock/stockd.py 9300
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Keeps /srv/catalog the same as Varga's module, one line at a time, so a line the daemon cannot show leaves the others
+# (and what the host already holds of it) alone.
+URL=rsync://supplier-1/catalog
+DEST=/srv/catalog
+OPTS=(-rlt --chmod=D755,F644 --timeout=60)
+status=0
+mkdir -p "$DEST/lines"
+rsync "${OPTS[@]}" --exclude=/lines/ "$URL/" "$DEST/"
+case $? in 0 | 23 | 24) ;; *) status=1 ;; esac
+lines=$(rsync --timeout=60 --list-only "$URL/lines/" | awk '$1 ~ /^d/ && $5 != "." {print $5}')
+[ -n "$lines" ] || exit 1
+for line in $lines; do
+  rsync "${OPTS[@]}" --delete "$URL/lines/$line/" "$DEST/lines/$line/"
+  case $? in 0 | 23 | 24) ;; *) status=1 ;; esac
+done
+for have in "$DEST"/lines/*; do
+  name=${have##*/}
+  echo "$lines" | grep -qx -- "$name" || rm -rf -- "$have"
+done
+exit $status

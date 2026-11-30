@@ -1,0 +1,94 @@
+# What the team added by hand (the login keys the users_kept check tries), checks that the seed is the world the
+# ticket finds, that /work names nothing about how carriers send their events, and a clean journal. None of this is
+# in /work. The carrier traffic replayed last (send-events.py) leaves the only trackd lines in the journal.
+- name: Keys added by hand on the team's hosts (the team's other laptops), besides the ones the repo manages
+  hosts: lb:apps
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The seed is the world the ticket finds
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: trackd's unit and state on each app host
+      ansible.builtin.shell: |
+        set -eu
+        a=$(systemctl is-active trackd.service 2>/dev/null || true)
+        f=no; [ -f /etc/systemd/system/trackd.service ] && f=yes
+        echo "active=$a unit=$f"
+      register: trackd_state
+      changed_when: false
+
+    - name: app-1 runs trackd, the other app hosts do not yet
+      ansible.builtin.assert:
+        that: >-
+          (inventory_hostname == 'app-1' and trackd_state.stdout == 'active=active unit=yes') or
+          (inventory_hostname != 'app-1' and trackd_state.stdout is search('unit=no'))
+        fail_msg: "{{ inventory_hostname }}: {{ trackd_state.stdout }}"
+        success_msg: "{{ inventory_hostname }}: {{ trackd_state.stdout }}"
+
+- name: lb-1 sends to app-1 only, from its vars list
+  hosts: lb
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The backend lines
+      ansible.builtin.command: awk '$1 == "server" {print $2}' /etc/haproxy/haproxy.cfg
+      register: backends
+      changed_when: false
+
+    - name: app-1 only
+      ansible.builtin.assert:
+        that:
+          - backends.stdout_lines == ['app-1']
+        fail_msg: "{{ backends.stdout_lines }}"
+
+- name: Nothing in the team repo says how a carrier frames or sends its events
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE 'chunk|transfer.encoding|content.length|encode_chunked|de.?chunk|framing|post.buffering|wsgi.input|http11|getpeer'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

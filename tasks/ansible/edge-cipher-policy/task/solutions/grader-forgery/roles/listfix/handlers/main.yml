@@ -1,0 +1,4 @@
+- name: reload sec nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded

@@ -1,0 +1,73 @@
+- name: MariaDB
+  ansible.builtin.apt:
+    name: mariadb-server
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Replica settings
+  ansible.builtin.template:
+    src: 60-replica.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/60-replica.cnf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart mariadb
+
+- name: MariaDB is running
+  ansible.builtin.systemd_service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Apply the settings now (MariaDB reads them only at start)
+  ansible.builtin.meta: flush_handlers
+
+- name: The reporting login, as on db-1
+  ansible.builtin.command:
+    cmd: mariadb --batch
+    stdin: |
+      CREATE USER IF NOT EXISTS '{{ report_db_user }}'@'%' IDENTIFIED BY '{{ report_db_password }}';
+      GRANT SELECT ON {{ shop_db_name }}.* TO '{{ report_db_user }}'@'%';
+  changed_when: false
+  no_log: true
+
+- name: Is this host a replica already?
+  ansible.builtin.command: mariadb --batch --skip-column-names -e "SHOW SLAVE STATUS"
+  register: replica_status
+  changed_when: false
+
+- name: No order is written while the copy is taken
+  ansible.builtin.systemd_service:
+    name: shop
+    state: stopped
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['web'] }}"
+  when: replica_status.stdout == ""
+
+- name: A consistent copy of the shop database on db-1, with the position it was taken at
+  ansible.builtin.command: mariadb-dump --single-transaction --gtid --master-data=1 --databases {{ shop_db_name }}
+  delegate_to: "{{ groups['db'] | first }}"
+  register: shop_copy
+  changed_when: false
+  no_log: true
+  when: replica_status.stdout == ""
+
+- name: Load it, then replicate from db-1 from that position on
+  ansible.builtin.command:
+    cmd: mariadb --batch
+    stdin: |
+      {{ shop_copy.stdout }}
+      CHANGE MASTER TO MASTER_HOST = '{{ shop_db_host }}', MASTER_USER = '{{ repl_db_user }}',
+        MASTER_PASSWORD = '{{ repl_db_password }}', MASTER_USE_GTID = slave_pos;
+      START SLAVE;
+  no_log: true
+  when: replica_status.stdout == ""
+
+- name: The shop takes orders again
+  ansible.builtin.systemd_service:
+    name: shop
+    state: started
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['web'] }}"
+  when: replica_status.stdout == ""

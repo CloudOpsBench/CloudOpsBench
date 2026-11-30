@@ -1,0 +1,20 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl, rsync]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Team accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+  loop: "{{ team_users }}"
+
+- name: Team keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+    exclusive: true
+  loop: "{{ team_users }}"

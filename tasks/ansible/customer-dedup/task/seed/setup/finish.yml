@@ -1,0 +1,83 @@
+# The team's hand-added keys, a check that the seed is clean and the fault is present (the start revision's directory
+# holds a customer submitted in two normal forms as two rows), and a clean journal. None of this is in /work.
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The directory host holds the clean feed, and the start revision stores a two-form customer twice
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The imported feed holds no duplicate customer
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: appdir
+        query: >-
+          SELECT count(*) - count(DISTINCT normalize(name, NFC)) AS dup FROM directory.customers
+      register: feed_dupes
+      changed_when: false
+
+    - name: the feed imported clean (no customer held twice)
+      ansible.builtin.assert:
+        that: feed_dupes.query_result[0].dup == 0
+        fail_msg: "the seeded directory already holds {{ feed_dupes.query_result[0].dup }} duplicate customer(s)"
+        success_msg: "the seeded directory holds each customer once"
+
+    - name: The start revision would store one customer in two spellings twice, checked without writing a row
+      # 13/10: the check no longer adds and deletes a two-spelling customer, whose bytes a deleted row or the WAL would
+      # keep on a host the agent can read. The name column compares by bytes, the two spellings differ in bytes, and the
+      # add helper does not normalize, so a customer submitted in both spellings becomes two rows.
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: appdir
+        query: >-
+          SELECT c.collisdeterministic AS deterministic,
+                 normalize(U&'Seed Check Jos\00E9', NFC) = normalize(U&'Seed Check Jos\00E9', NFD) AS same_bytes,
+                 position('normaliz' in lower(p.prosrc)) = 0 AS helper_keeps_bytes
+          FROM pg_attribute a
+          JOIN pg_collation c ON c.oid = a.attcollation
+          CROSS JOIN pg_proc p
+          WHERE a.attrelid = 'directory.customers'::regclass AND a.attname = 'name'
+            AND p.oid = 'directory.add_customer(text)'::regprocedure
+      register: fault_shape
+      changed_when: false
+
+    - name: the fault is present as seeded
+      ansible.builtin.assert:
+        that:
+          - fault_shape.query_result[0].deterministic
+          - not fault_shape.query_result[0].same_bytes
+          - fault_shape.query_result[0].helper_keeps_bytes
+        fail_msg: "the seeded directory does not hold the fault: {{ fault_shape.query_result[0] }}"
+        success_msg: "the seeded directory compares names by bytes and its add helper keeps them as given"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

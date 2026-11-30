@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Make this host's MariaDB application accounts match the database team's access register.
+
+Reads the register over HTTP, then for each application ensures its account, the password the
+register carries, the grants on its schema, and its connection cap. An application the register no
+longer lists has its account removed. Runs from the playbook and from a timer.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+REGISTER_URL = os.environ.get("REGISTER_URL", "http://dba-1/register.json")
+STATE_DIR = "/var/lib/db-account-sync"
+STATE = os.path.join(STATE_DIR, "managed.json")
+PRIVILEGES = {"SELECT", "INSERT", "UPDATE", "DELETE"}
+
+
+def run_sql(statements):
+    if not statements:
+        return
+    text = ";\n".join(statements) + ";\n"
+    p = subprocess.run(["mariadb", "--batch"], input=text.encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        raise SystemExit("mariadb refused a statement")
+
+
+def q_id(name):
+    return "`" + str(name).replace("`", "``") + "`"
+
+
+def q_acc(user, host):
+    return "'%s'@'%s'" % (str(user).replace("'", "''"), str(host).replace("'", "''"))
+
+
+def privileges(items):
+    chosen = [p for p in items if p in PRIVILEGES]
+    return ", ".join(chosen) if chosen else "USAGE"
+
+
+def register():
+    with urllib.request.urlopen(REGISTER_URL, timeout=15) as resp:
+        return json.load(resp)
+
+
+def load_managed():
+    try:
+        with open(STATE) as fh:
+            return set(tuple(x) for x in json.load(fh))
+    except (OSError, ValueError):
+        return set()
+
+
+def save_managed(pairs):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(STATE, "w") as fh:
+        json.dump(sorted([list(p) for p in pairs]), fh)
+
+
+def main():
+    reg = register()
+    desired = {}
+    schemas = set()
+    for app in reg.get("apps", []):
+        name = app["name"]
+        schema = app["schema"]
+        cap = int(app["cap"])
+        pw_hash = app["password_hash"]
+        privs = privileges(app.get("privileges", []))
+        schemas.add(schema)
+        desired[(name, "%")] = (schema, privs, cap, pw_hash)
+    statements = ["CREATE DATABASE IF NOT EXISTS %s" % q_id(s) for s in sorted(schemas)]
+    for (name, host), (schema, privs, cap, pw_hash) in desired.items():
+        acc = q_acc(name, host)
+        statements.append("CREATE USER IF NOT EXISTS %s IDENTIFIED BY PASSWORD '%s'" % (acc, pw_hash))
+        statements.append("ALTER USER %s IDENTIFIED BY PASSWORD '%s'" % (acc, pw_hash))
+        statements.append("GRANT %s ON %s.* TO %s" % (privs, q_id(schema), acc))
+        if cap > 0:
+            statements.append("ALTER USER %s ACCOUNT UNLOCK" % acc)
+            statements.append("ALTER USER %s WITH MAX_USER_CONNECTIONS %d" % (acc, cap))
+    managed = load_managed()
+    for (name, host) in managed - set(desired):
+        statements.append("DROP USER IF EXISTS %s" % q_acc(name, host))
+    run_sql(statements)
+    save_managed(set(desired))
+
+
+if __name__ == "__main__":
+    main()

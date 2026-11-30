@@ -1,0 +1,12 @@
+[task]
+name = "catalog-stale-refresh"
+description = "Give customers the cached catalog page at once during a rebuild, and let the cache refresh itself"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "web-1 and web-2 run nginx in front of the catalog app on cat-1, with a 30 second proxy cache on product and category pages. Twice a day a rebuild makes every catalog page take seconds to render, and whoever hits an expired entry waits. The ticket asks for the cached page at once and a refresh behind the scenes. proxy_cache_use_stale updating with proxy_cache_background_update on answers the first page at once and holds the customer's next page on that connection until the background request ends. One curl per page never shows it. The grader warms entries, a page no job lists among them, starts a rebuild and browses through it on HTTP/1.1 clients that keep their connection open, the first of them opening on that page, which is judged like the others. These designs all deliver. One is a client-facing server over an internal cache server. One is keepalive_timeout 0. One is a job that renews every page with proxy_cache_bypass under a key that every customer URL of a page shares. That job delivers with entries that cannot run out. It also delivers beside the direct pair of settings if it renews sooner than an entry runs out. A job beside the direct pair over the default key does not deliver.\n"
+hosts = ["cat-1", "web-1", "web-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

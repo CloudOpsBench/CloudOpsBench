@@ -1,0 +1,141 @@
+# What the team added by hand (the login keys the users_kept check tries), a check that the seed is the world the
+# ticket finds (the sync admits an offboarded dealer, and a desk outage empties the access list), that /work names
+# nothing about how addresses are written, and a clean journal. None of this is in /work. Nothing here depends on the
+# addresses the seeding network gave the clients: each world gets its own, and the fault's steps write the register
+# again and run the sync there (probes/inject-*.sh), checking the same symptom with that world's addresses.
+- name: Keys added by hand (the team's laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice, bob and jobs
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob, jobs]
+
+- name: Symptom one -- the sync admits an offboarded dealer (it ignores status)
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Run the sync as the scheduler does
+      ansible.builtin.command: systemctl start dealer-sync.service
+      changed_when: false
+
+    - name: The offboarded dealer's address, as the desk's register lists it
+      ansible.builtin.shell: curl -s --max-time 10 http://desk-1/register/dealers.csv | awk -F, '$1 == "brightway" && $4 == "offboarded" { print $3 }'
+      register: off_addr
+      changed_when: false
+      failed_when: off_addr.rc != 0 or (off_addr.stdout | trim) == ''
+
+    - name: The access list and whether the offboarded dealer is in it
+      ansible.builtin.shell: |
+        set -eu
+        n=$(grep -c '^allow ' /var/lib/dealer-sync/access.conf || true)
+        off=$(grep -cxF "allow {{ off_addr.stdout | trim }};" /var/lib/dealer-sync/access.conf || true)
+        echo "lines=$n offboarded=$off"
+      register: sym1
+      changed_when: false
+
+    - name: The offboarded dealer is admitted and the list is not empty
+      ansible.builtin.assert:
+        that:
+          - "'offboarded=1' in sym1.stdout"
+          - "'lines=0' not in sym1.stdout"
+        fail_msg: "access list did not show the offboarded dealer admitted: {{ sym1.stdout }}"
+        success_msg: "{{ sym1.stdout }}"
+
+- name: Symptom two, part one -- the desk's register host goes down
+  hosts: desk
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Stop the register web service
+      ansible.builtin.command: systemctl stop desk-web.service
+      changed_when: false
+
+- name: Symptom two, part two -- a run during the outage empties the access list (every dealer locked out)
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Run the sync while the desk is unreachable
+      ansible.builtin.command: systemctl start dealer-sync.service
+      changed_when: false
+
+    - name: The access list is now empty
+      ansible.builtin.shell: grep -c '^allow ' /var/lib/dealer-sync/access.conf || true
+      register: sym2
+      changed_when: false
+
+    - name: Every dealer is locked out
+      ansible.builtin.assert:
+        that:
+          - sym2.stdout | trim == '0'
+        fail_msg: "the access list was not emptied by the outage: {{ sym2.stdout }} allow lines"
+        success_msg: "access list emptied by the outage"
+
+- name: Symptom two, part three -- the desk comes back and the list is restored
+  hosts: desk
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Start the register web service
+      ansible.builtin.command: systemctl start desk-web.service
+      changed_when: false
+
+    - name: The register answers again
+      ansible.builtin.wait_for:
+        port: 80
+        timeout: 30
+
+- name: Restore the access list from the register
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Run the sync once more
+      ansible.builtin.command: systemctl start dealer-sync.service
+      changed_when: false
+
+- name: Nothing in the team repo says how the edge or the sync treats an address
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: grep -rIilE 'mapped|::ffff|ipv4-mapped|dual.stack|normali|notation|v4.mapped|homoglyph|confusab' --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

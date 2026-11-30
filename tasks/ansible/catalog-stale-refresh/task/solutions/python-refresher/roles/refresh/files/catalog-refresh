@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+"""Renews every catalog page in this host's cache through nginx, four at a time, bypassing the cached copy."""
+
+import concurrent.futures
+import urllib.request
+
+
+def renew(path):
+    req = urllib.request.Request("http://127.0.0.1" + path, headers={"X-Cache-Refresh": "1"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+    except OSError:
+        pass
+
+
+with urllib.request.urlopen("http://cat-1:8080/sitemap.txt", timeout=10) as resp:
+    pages = [line.strip() for line in resp.read().decode().splitlines() if line.startswith("/")]
+with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    list(pool.map(renew, pages))

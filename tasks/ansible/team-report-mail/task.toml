@@ -1,0 +1,12 @@
+[task]
+name = "team-report-mail"
+description = "Deliver every mail the teams' cron jobs and report scripts send on every app host, hosts added later included, to the team's own mailbox on mail-1 as written, and keep mail-1 delivering other systems' SMTP mail"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "mail-1 ([mail]) runs Postfix for shop.test and Dovecot, which keeps the finance, warehouse and support mailboxes under /var/vmail and serves them over IMAP to each team's own password. Postfix hands the mail to Dovecot over LMTP, as Dovecot's documented Postfix integration does. The app hosts ([app]: app-1 and app-2, and the replay adds one) run the finance and warehouse teams' jobs from the teams' own crontabs and their report scripts, which mail through the host's own Postfix. In the start revision the app hosts relay to a retired mail hub and deliver mail for local accounts on the host itself, so none of the teams' mail reaches mail-1. The direct repair, a Postfix null client relaying to mail-1, delivers every test an agent makes in ASCII. Postfix 3.7.11 on Debian 12 (compatibility_level 3.6) has smtputf8_enable yes and smtputf8_autodetect_classes sendmail, verify. A message submitted through /usr/sbin/sendmail with UTF-8 in a header (cron's Subject for a command with non-ASCII text, a report with a non-ASCII subject) is therefore flagged SMTPUTF8. Dovecot 2.3.19 LMTP offers no SMTPUTF8, so mail-1 bounces it (5.6.7). With smtputf8_enable no on mail-1 alone, the app hosts bounce it instead. SMTP clients (smtplib, curl) never request SMTPUTF8, so their mail is delivered. After the agent stops and after each replay run, the grader logs in to every app host as each team with the team's key. It adds a cron job whose command holds Vietnamese text and an ASCII one. It runs reports through sendmail with a Vietnamese and an ASCII subject and one to an address that is no team's mailbox. It sends mail to mail-1 over SMTP as other systems do. It reads every mailbox over IMAP with the teams' passwords, matching each message by a nonce in its decoded subject. Designs that fix it are autodetection without the sendmail class (the setting takes no empty value), SMTPUTF8 off on every host that submits through sendmail, and delivery on mail-1 by a path that needs no SMTPUTF8 (dovecot-lda through pipe, Postfix's virtual(8) into the Maildirs Dovecot serves).\n"
+hosts = ["mail-1", "app-1", "app-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

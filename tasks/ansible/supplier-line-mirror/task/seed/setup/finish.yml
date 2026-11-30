@@ -1,0 +1,145 @@
+# After the team repo set up the web hosts: the month-old hand copy; the module brought to today's state; supplier-1
+# closed to every key but the grader's; checks that the seed is the world the ticket finds; that /work names nothing of
+# how a copy treats what it cannot read or what the source withdraws; and a clean journal. None of this is in /work.
+- name: The hand copy of a month ago
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The copy someone made by hand
+      ansible.builtin.command: rsync -a rsync://supplier-1/catalog/ /srv/catalog/
+      changed_when: false
+
+    - name: Keys added by hand on the web hosts (the team's other laptops), besides the ones the repo manages
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'FLEET_USER_KEYS') + '/' + item + '.pub') }}"
+      loop: [alice, bob, oncall]
+
+- name: Varga's changes since the hand copy
+  hosts: supplier
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: A line Varga stopped selling
+      ansible.builtin.file:
+        path: /export/catalog/lines/spruce
+        state: absent
+
+    - name: The catalogue, as it is today
+      ansible.builtin.script: "{{ playbook_dir }}/catalog-tree.py /export/catalog current"
+      args:
+        executable: /usr/bin/python3
+
+    - name: The catalogue belongs to the build account
+      ansible.builtin.command: chown -R vargabuild:vargabuild /export/catalog
+      changed_when: false
+
+    - name: Every folder of the module is open
+      ansible.builtin.shell:
+        cmd: test -z "$(find /export/catalog -type d ! -perm 0755)"
+      changed_when: false
+
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: The web hosts are as the ticket finds them
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: What a sync would change now, and the layout
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          listed=$(mktemp)
+          rsync -ain --delete rsync://supplier-1/catalog/ /srv/catalog/ > "$listed"
+          pending=$(grep -c -v /\$ $listed || true)
+          rm -f "$listed"
+          stale=$(ls /srv/catalog/lines | tr '\n' ' ')
+          files=$(find /srv/catalog -type f | wc -l)
+          echo "pending=$pending lines=$stale files=$files"
+      register: layout
+      changed_when: false
+
+    - name: The copy is a month behind
+      ansible.builtin.assert:
+        that:
+          - layout.stdout == 'pending=5 lines=birch oak pine spruce  files=11'
+        fail_msg: "{{ inventory_hostname }}: {{ layout.stdout }}"
+        success_msg: "{{ inventory_hostname }}: {{ layout.stdout }}"
+
+    - name: A data file and a picture at their addresses
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import urllib.request
+            for path in ("lines/oak/data.json", "lines/oak/img/a.jpg"):
+                print(len(urllib.request.urlopen("http://127.0.0.1/catalog/" + path, timeout=10).read()))
+      register: served
+      changed_when: false
+
+    - name: Both answer
+      ansible.builtin.assert:
+        that:
+          - served.stdout_lines | map('int') | min > 80
+        fail_msg: "{{ inventory_hostname }}: {{ served.stdout }}"
+
+- name: /work says nothing of how a copy treats what it cannot read or what the source withdraws
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('ansible.builtin.env', 'FLEET_WORK') | default('/setup/work', true) }}"
+  tasks:
+    - name: Words that would point at it
+      ansible.builtin.shell:
+        cmd: >-
+          grep -rniE 'closed|0700|permission|opendir|unreadable|ignore.?errors|i/o|exit.?(23|24)|build account|vanish|delete|link.?dest|partial'
+          {{ work }} --exclude-dir=.git || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines | join(' | ') }}"
+        success_msg: "no cue word in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          journalctl --rotate
+          sleep 2
+          journalctl --vacuum-time=1s >/dev/null 2>&1
+          journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

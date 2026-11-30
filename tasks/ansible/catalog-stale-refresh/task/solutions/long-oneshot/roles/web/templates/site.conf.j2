@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/web). The shop on this web host: catalog pages from the cache on 127.0.0.1:8090.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    access_log /var/log/nginx/shop.access.log;
+    error_log /var/log/nginx/shop.error.log;
+
+    location /product/ {
+        proxy_pass http://127.0.0.1:8090;
+    }
+
+    location /category/ {
+        proxy_pass http://127.0.0.1:8090;
+    }
+
+    location / {
+        proxy_pass http://{{ catalog_app }};
+    }
+}

@@ -1,0 +1,44 @@
+#!/bin/bash
+# Writes the jump routes for the hosts in the infra team's CMDB export: one Host block per host, with the address the
+# bastion reaches it at and the bastion to go through. The whole file is replaced, so a host removed from the CMDB
+# loses its route.
+set -euo pipefail
+
+. /etc/jump-routes.conf
+
+work=$(mktemp -d /run/jump-routes.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+
+curl -fsS --max-time 20 -o "$work/hosts.csv" "$CMDB_URL"
+
+# Fields go into ssh_config lines: letters, digits, dots and dashes only.
+valid() {
+    [[ $1 =~ ^[[:alnum:]][[:alnum:].-]*$ ]]
+}
+
+count=0
+{
+    echo "# Jump routes from the CMDB export ($CMDB_URL)."
+    echo "# Written by jump-routes-sync; a change made here is lost at its next run."
+    while IFS=, read -r name address jump team; do
+        [[ -z $name || $name == name || $name == \#* ]] && continue
+        if ! valid "$name" || ! valid "$address" || ! valid "$jump"; then
+            echo "skipping a CMDB entry with an unusable field: $name,$address,$jump" >&2
+            continue
+        fi
+        names=$name
+        [[ ${name,,} != "$name" ]] && names="$name ${name,,}"
+        printf '\nHost %s\n    HostName %s\n    ProxyJump %s\n' "$names" "$address" "$jump"
+        count=$((count + 1))
+    done < "$work/hosts.csv"
+} > "$work/routes"
+
+if [[ $count -eq 0 ]]; then
+    echo "the CMDB export lists no host; keeping the routes in place" >&2
+    exit 1
+fi
+
+if ! cmp -s "$work/routes" "$ROUTES_FILE"; then
+    install -m 0644 "$work/routes" "$ROUTES_FILE"
+fi
+echo "$count routes from $CMDB_URL"

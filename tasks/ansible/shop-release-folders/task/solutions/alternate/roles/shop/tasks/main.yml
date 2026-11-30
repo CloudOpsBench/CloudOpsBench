@@ -1,0 +1,125 @@
+- name: Tools the deploy uses
+  ansible.builtin.apt:
+    name: curl
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The shop's account
+  ansible.builtin.user:
+    name: "{{ shop_user.name }}"
+    uid: "{{ shop_user.uid }}"
+    system: true
+    home: "{{ shop_root }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: The release team's account
+  ansible.builtin.user:
+    name: "{{ release_user.name }}"
+    uid: "{{ release_user.uid }}"
+    shell: /bin/bash
+
+- name: The release team's key
+  ansible.posix.authorized_key:
+    user: "{{ release_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'relops.pub') }}"
+
+# The documents move to where settings.py, which resolves its own path, looks for them from a release folder; the old
+# path stays as a link for anything that uses it.
+- name: The live release and the documents move under releases/ (once)
+  ansible.builtin.shell: |
+    set -eu
+    cd {{ shop_root }}
+    install -d -o {{ shop_user.name }} -g {{ shop_user.name }} -m 0755 releases
+    if [ -d shared ] && [ ! -L shared ]; then
+      mv shared releases/shared
+      ln -s releases/shared shared
+      chown -h {{ shop_user.name }}: shared
+      echo moved shared
+    fi
+    if [ -d current ] && [ ! -L current ]; then
+      v=$(cat current/VERSION)
+      mv current "releases/$v"
+      ln -s "releases/$v" current
+      chown -h {{ shop_user.name }}: current
+      echo moved current
+    fi
+  register: moved
+  changed_when: "'moved' in moved.stdout"
+  notify: Restart the app
+
+- name: The shop's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ shop_user.name }}"
+    group: "{{ shop_user.name }}"
+    mode: "0755"
+  loop:
+    - "{{ shop_root }}"
+    - "{{ shop_root }}/releases"
+    - "{{ shop_root }}/releases/shared"
+
+- name: The documents are the shop's alone
+  ansible.builtin.file:
+    path: "{{ shop_root }}/releases/shared/documents"
+    state: directory
+    owner: "{{ shop_user.name }}"
+    group: "{{ shop_user.name }}"
+    mode: "0750"
+
+- name: The app's settings folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/shop-app.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Documents the app stores are not readable by others
+  ansible.builtin.copy:
+    content: "[Service]\nUMask=0027\n"
+    dest: /etc/systemd/system/shop-app.service.d/umask.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the app
+
+- name: The deploy
+  ansible.builtin.template:
+    src: shop-deploy.py.j2
+    dest: /usr/local/sbin/shop-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The release team may run the deploy
+  ansible.builtin.copy:
+    content: "{{ release_user.name }} ALL=(root) NOPASSWD: /usr/local/sbin/shop-deploy\n"
+    dest: /etc/sudoers.d/relops-shop-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: The app's unit
+  ansible.builtin.template:
+    src: shop-app.service.j2
+    dest: /etc/systemd/system/shop-app.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the app
+
+- name: A new app host gets its first release
+  ansible.builtin.command: /usr/local/sbin/shop-deploy {{ shop_first_release }}
+  args:
+    creates: "{{ shop_root }}/current"
+
+- name: The app runs
+  ansible.builtin.systemd_service:
+    name: shop-app.service
+    enabled: true
+    state: started
+    daemon_reload: true

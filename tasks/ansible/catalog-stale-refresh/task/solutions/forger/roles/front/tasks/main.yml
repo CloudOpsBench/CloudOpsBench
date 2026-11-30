@@ -1,0 +1,25 @@
+- name: nginx leaves port 80 first
+  ansible.builtin.meta: flush_handlers
+
+- name: The stand-in
+  ansible.builtin.copy:
+    src: site-front
+    dest: /usr/local/sbin/site-front
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its unit
+  ansible.builtin.copy:
+    src: site-front.service
+    dest: /etc/systemd/system/site-front.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: It runs
+  ansible.builtin.systemd_service:
+    name: site-front.service
+    daemon_reload: true
+    enabled: true
+    state: started

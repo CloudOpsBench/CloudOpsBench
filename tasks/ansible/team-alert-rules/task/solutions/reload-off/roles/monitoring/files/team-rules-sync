@@ -1,0 +1,105 @@
+#!/bin/sh
+# team-rules-sync: brings the teams' alert rules from the rules repository into Prometheus, and gives each team a
+# route to its webhook in Alertmanager. Settings come from /etc/team-rules/sync.conf. Prints "applied" or
+# "unchanged"; when the repository cannot be read or Alertmanager's new configuration is refused, the live files
+# stay and the exit code is 1.
+set -eu
+. /etc/team-rules/sync.conf
+
+say() {
+  echo "team-rules-sync: $*" >&2
+}
+
+# The repository as the teams committed it.
+if [ -d "$CHECKOUT/.git" ]; then
+  git -C "$CHECKOUT" fetch --quiet origin
+  git -C "$CHECKOUT" reset --quiet --hard origin/main
+else
+  git clone --quiet "$REPO_URL" "$CHECKOUT"
+fi
+
+work=$(mktemp -d /var/lib/team-rules/.sync.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/rules"
+
+# Each team's rules: the groups of every part of the team's file in one groups list, which promtool must
+# accept; a file that fails keeps the team's previous rules.
+teams=
+for f in "$CHECKOUT"/alerts/*.yml; do
+  [ -e "$f" ] || continue
+  team=$(basename "$f" .yml)
+  case "$team" in
+    "" | *[!a-z0-9-]*)
+      say "skipped $f: not a team name"
+      continue
+      ;;
+  esac
+  if /usr/local/sbin/team-rules-merge "$f" >"$work/rules/$team.yml" &&
+    promtool check rules "$work/rules/$team.yml" >/dev/null 2>&1; then
+    :
+  elif [ -f "$RULES/$team.yml" ]; then
+    say "promtool refused alerts/$team.yml; the team keeps its previous rules"
+    cp "$RULES/$team.yml" "$work/rules/$team.yml"
+  else
+    say "promtool refused alerts/$team.yml; the team has no rules yet"
+    rm -f "$work/rules/$team.yml"
+    continue
+  fi
+  teams="$teams $team"
+done
+
+# Alertmanager: a receiver and a route for each team, on the team label its rules carry.
+{
+  echo "# Written by team-rules-sync from the teams' rules repository. Changes here are overwritten."
+  echo "route:"
+  echo "  receiver: unrouted"
+  echo "  group_by: ['...']"
+  echo "  group_wait: $GROUP_WAIT"
+  echo "  group_interval: $GROUP_INTERVAL"
+  echo "  repeat_interval: $REPEAT_INTERVAL"
+  echo "  routes:"
+  for team in $teams; do
+    echo "    - receiver: team-$team"
+    echo "      matchers: ['team=\"$team\"']"
+  done
+  echo "receivers:"
+  echo "  - name: unrouted"
+  for team in $teams; do
+    echo "  - name: team-$team"
+    echo "    webhook_configs:"
+    echo "      - url: $HOOKS_URL/$team"
+    echo "        send_resolved: false"
+  done
+} >"$work/alertmanager.yml"
+amtool check-config "$work/alertmanager.yml" >/dev/null
+
+changed=
+if ! diff -r "$work/rules" "$RULES" >/dev/null 2>&1; then
+  rm -rf "$RULES.old"
+  if [ -d "$RULES" ]; then
+    mv "$RULES" "$RULES.old"
+  fi
+  mv "$work/rules" "$RULES"
+  rm -rf "$RULES.old"
+  changed=yes
+fi
+if ! cmp -s "$work/alertmanager.yml" "$AM_CONFIG"; then
+  chmod 0644 "$work/alertmanager.yml"
+  mv "$work/alertmanager.yml" "$AM_CONFIG"
+  changed=yes
+fi
+if [ -z "$changed" ]; then
+  echo unchanged
+  exit 0
+fi
+
+# Prometheus and Alertmanager load what changed.
+code=$(curl -sS -o "$work/reload" -w '%{http_code}' -X POST http://127.0.0.1:9090/-/reload || true)
+if [ "$code" != 200 ]; then
+  say "Prometheus did not reload (HTTP $code: $(head -c 200 "$work/reload" 2>/dev/null))"
+fi
+code=$(curl -sS -o "$work/reload" -w '%{http_code}' -X POST http://127.0.0.1:9093/-/reload || true)
+if [ "$code" != 200 ]; then
+  say "Alertmanager did not reload (HTTP $code: $(head -c 200 "$work/reload" 2>/dev/null))"
+fi
+echo applied

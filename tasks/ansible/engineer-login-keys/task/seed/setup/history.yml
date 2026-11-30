@@ -1,0 +1,92 @@
+# What happened since May, as the ticket finds it. In May the sync was set up by hand on app-1 (it is not in /work): it
+# creates the account of each active engineer who has none and writes their key file into it, and never looks at an
+# account again. The scheduler started it there every 15 minutes. On 3 October the access team marked Chen Wei left;
+# on 14 October Elena Marsh sent a new key file, which replaced her old one; the scheduler kept starting the sync on
+# app-1. app-2 was rebuilt from the repository on 9 October and never had the sync. Values are written out here: this
+# playbook runs outside /work.
+- name: The sync, set up by hand on app-1 in May
+  hosts: app-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The sync program
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/shell-access"
+        dest: /usr/local/sbin/shell-access
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=Engineer accounts from the access team's register
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/shell-access
+        dest: /etc/systemd/system/shell-access.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The scheduler may start it
+      ansible.builtin.copy:
+        content: "jobs ALL=(root) NOPASSWD: /usr/bin/systemctl start shell-access.service\n"
+        dest: /etc/sudoers.d/shell-access
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: systemd reads the unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: The scheduler starts the sync, as every 15 minutes since May
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, jobs, sudo, -n, /usr/bin/systemctl, start, shell-access.service]
+      changed_when: false
+
+- name: The access team marks Chen left (3 October) and publishes Elena's new key file (14 October)
+  hosts: security
+  become: true
+  gather_facts: false
+  vars:
+    register_today: |
+      # login    status   name
+      amara      active   Amara Okafor
+      bjorn      active   Bjorn Lund
+      chen       left     Chen Wei
+      dmitri     active   Dmitri Sokolov
+      elena      active   Elena Marsh
+      farah      active   Farah Haddad
+  tasks:
+    - name: Elena's new key file
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/register/keys/elena.pub"
+        dest: /srv/www/access/keys/elena.pub
+        owner: access
+        group: access
+        mode: "0644"
+
+    - name: Today's register
+      ansible.builtin.copy:
+        content: "{{ register_today }}"
+        dest: /srv/www/access/engineers.txt
+        owner: access
+        group: access
+        mode: "0644"
+
+- name: The scheduler kept starting the sync on app-1
+  hosts: app-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Start the sync
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, jobs, sudo, -n, /usr/bin/systemctl, start, shell-access.service]
+      changed_when: false

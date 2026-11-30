@@ -1,0 +1,40 @@
+#!/bin/sh
+# edge-sync: writes a backend and a route for every app in the platform team's register, every page of it, into
+# /var/lib/shop-edge/apps.vcl, which /etc/varnish/default.vcl includes, and reloads Varnish when they changed (a reload
+# keeps the cache). Prints "applied" or "unchanged"; on any error the routes Varnish runs stay as they were.
+set -eu
+conf=/etc/edge-sync/sync.conf
+register=$(sed -n 's/^register *= *//p' "$conf")
+token=$(cat "$(sed -n 's/^token_file *= *//p' "$conf")")
+out=/var/lib/shop-edge/apps.vcl
+work=$(mktemp -d /var/lib/shop-edge/.sync.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+page=/v1/apps
+: >"$work/apps.json"
+while [ -n "$page" ] && [ "$page" != null ]; do
+  curl -fsS --max-time 10 -H "Authorization: Bearer $token" "$register$page" >"$work/page.json"
+  jq -c '.apps[]' "$work/page.json" >>"$work/apps.json"
+  page=$(jq -r '.next' "$work/page.json")
+done
+jq -rs -f /usr/local/lib/edge-sync/render.jq "$work/apps.json" >"$work/apps.vcl"
+if [ -f "$out" ] && cmp -s "$work/apps.vcl" "$out"; then
+  echo unchanged
+  exit 0
+fi
+[ -f "$out" ] && cp -p "$out" "$work/old.vcl"
+chmod 0644 "$work/apps.vcl"
+cp "$work/apps.vcl" "$out.new"
+mv "$out.new" "$out"
+if systemctl is-active --quiet varnish.service; then
+  if ! /usr/share/varnish/varnishreload >"$work/reload.log" 2>&1; then
+    if [ -f "$work/old.vcl" ]; then
+      cp "$work/old.vcl" "$out.new"
+      mv "$out.new" "$out"
+    else
+      rm -f "$out"
+    fi
+    echo "edge-sync: Varnish refused the new routes: $(tail -3 "$work/reload.log")" >&2
+    exit 1
+  fi
+fi
+echo applied

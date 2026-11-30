@@ -1,0 +1,17 @@
+[Unit]
+Description=Tomcat instance of the shop
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tomcat
+Group=tomcat
+Environment="CATALINA_HOME=/usr/share/tomcat10" "CATALINA_BASE=/var/lib/tomcat10-shop" "CATALINA_TMPDIR=/var/lib/tomcat10-shop/temp"
+Environment="JAVA_OPTS=-Djava.awt.headless=true -XX:+ExitOnOutOfMemoryError"
+ExecStart=/usr/share/tomcat10/bin/catalina.sh run
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

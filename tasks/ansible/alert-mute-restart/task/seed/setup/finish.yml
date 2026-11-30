@@ -1,0 +1,158 @@
+# After the team repo's run: checks that the seed is the world the ticket finds (Prometheus lists the sites' rules and
+# scrapes every target, Alertmanager runs the repo's routes on its own, holds no alert, keeps its working files in its
+# runtime directory and so loses a silence on a restart; no site is under maintenance; pagerd has taken no page), the
+# other teams' hosts closed to every key but the grader's, and a clean journal. None of this is in /work.
+- name: The monitoring host as the ticket finds it
+  hosts: mon
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Prometheus lists the sites' rules
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/api/v1/rules?type=alert
+        return_content: true
+      register: rules
+      until: >-
+        rules.status == 200 and
+        (rules.json.data.groups | map(attribute='rules') | flatten | map(attribute='name') | sort | list)
+        == ['DatabaseDown', 'DiskFilling', 'HostDown']
+      retries: 20
+      delay: 2
+
+    - name: Prometheus scrapes every target
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/api/v1/targets?state=active
+        return_content: true
+      register: targets
+      until: >-
+        targets.status == 200 and
+        (targets.json.data.activeTargets | map(attribute='health') | list) == ['up'] * 7
+      retries: 30
+      delay: 2
+
+    - name: Alertmanager's state
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/status
+        return_content: true
+      register: am_status
+      until: am_status.status == 200
+      retries: 20
+      delay: 2
+
+    - name: The unit's runtime directory and flags
+      ansible.builtin.shell: >-
+        printf '%s|%s|%s/%s'
+        "$(systemctl show -p RuntimeDirectory --value prometheus-alertmanager.service)"
+        "$(. /etc/default/prometheus-alertmanager; echo "$ARGS")"
+        "$(systemctl is-active prometheus-alertmanager.service)" "$(systemctl is-enabled prometheus-alertmanager.service)"
+      register: unit
+      changed_when: false
+
+    - name: A silence made now
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/silences
+        method: POST
+        body_format: json
+        body:
+          matchers: [{name: alertname, value: SeedCheck, isRegex: false, isEqual: true}]
+          startsAt: "{{ lookup('ansible.builtin.pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+          endsAt: "{{ lookup('ansible.builtin.pipe', 'date -u -d +1hour +%Y-%m-%dT%H:%M:%SZ') }}"
+          createdBy: seed
+          comment: seed check
+      register: made
+
+    - name: Alertmanager restarted as the platform team would
+      ansible.builtin.systemd_service:
+        name: prometheus-alertmanager.service
+        state: restarted
+
+    - name: Its silences after the restart
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/silences
+        return_content: true
+      register: after
+      until: after.status == 200
+      retries: 20
+      delay: 1
+
+    - name: Alertmanager's alerts
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/alerts
+        return_content: true
+      register: am_alerts
+
+    - name: The world the ticket finds
+      ansible.builtin.assert:
+        that:
+          - am_alerts.json | length == 0
+          - am_status.json.cluster.status == 'disabled'
+          - "'http://pager-1:9000/v1/page' in am_status.json.config.original"
+          - "'alertname=\"SiteMaintenance\"' in am_status.json.config.original"
+          - unit.stdout == "prometheus-alertmanager|--storage.path=/run/prometheus-alertmanager/ --cluster.listen-address=|active/enabled"
+          - made.json.silenceID is string
+          - after.json | length == 0
+        fail_msg: >-
+          alerts {{ am_alerts.json | length }}, cluster {{ am_status.json.cluster.status }}, unit {{ unit.stdout }},
+          silences after a restart {{ after.json | length }}
+        success_msg: "unit {{ unit.stdout }}; a silence does not survive a restart"
+
+- name: No site is under maintenance and pagerd has taken no page
+  hosts: pager
+  become: true
+  gather_facts: false
+  tasks:
+    - name: pagerd's record of calls
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/v1/calls?after=0
+        return_content: true
+      register: listed
+
+    - name: No page
+      ansible.builtin.assert:
+        that:
+          - listed.json.calls | selectattr('path', 'equalto', '/v1/page') | list | length == 0
+        fail_msg: "pages: {{ listed.json.calls | selectattr('path', 'equalto', '/v1/page') | list | length }}"
+        success_msg: "no page yet"
+
+- name: The other teams' hosts take only the grader's key as ops
+  hosts: pager:net:sites
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+        success_msg: the grader's key is known
+
+    - name: Only that key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

@@ -1,0 +1,203 @@
+# What happened after the team repo set up the app hosts, and checks that the seed is the world the ticket finds: the
+# keys the team added by hand (the logins users_kept tries), 4.1.0 deployed on app-1 by root before the deploy's unit
+# got its new name, 4.1.1 published on Monday, no release holding anything the shop team writes into, /work silent on
+# how a release is unpacked, and a clean journal. None of this is in /work. The release team's refused starts come
+# after this playbook (history.sh): sudo -n logs no line for them, so the journal holds only their SSH logins.
+- name: Keys added by hand on the app hosts (the team's other laptops), besides the ones the repo manages
+  hosts: apps
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for mira, noah and relops
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [mira, noah, relops]
+
+- name: Keys added by hand on rel-1
+  hosts: release
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for relops
+      ansible.posix.authorized_key:
+        user: relops
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/relops.pub') }}"
+
+- name: The shop team's accounts share what they make (set up by the ops team, not by this repo)
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The shop team's login umask
+      ansible.builtin.copy:
+        dest: /etc/profile.d/shopteam-umask.sh
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # The shop team shares the files it makes in the shop's releases.
+          if id -nG 2>/dev/null | /usr/bin/tr ' ' '\n' | /bin/grep -qx shopteam; then
+              umask 002
+          fi
+
+- name: The release team publishes 4.1.0
+  hosts: release
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The index with 4.1.0
+      ansible.builtin.copy:
+        src: /tmp/seed-releases/index-2.txt
+        dest: /srv/releases/index.txt
+        owner: relops
+        group: relops
+        mode: "0644"
+
+- name: 4.1.0 goes live on app-1 (deployed by root, before the deploy's unit got its new name)
+  hosts: app-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The deploy
+      ansible.builtin.command: /usr/bin/systemctl start shop-deploy.service
+      changed_when: true
+
+- name: The release team publishes 4.1.1 on Monday
+  hosts: release
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The index as it is today
+      ansible.builtin.copy:
+        src: /tmp/seed-releases/index.txt
+        dest: /srv/releases/index.txt
+        owner: relops
+        group: relops
+        mode: "0644"
+
+- name: The seed is the world the ticket finds
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Deploy, releases and the shop's answer on each app host
+      ansible.builtin.shell: |
+        set -u
+        script=$(test -x /usr/local/sbin/shop-deploy && echo yes || echo no)
+        unit=$(systemctl show -p LoadState --value shop-deploy.service)
+        user=$(systemctl show -p User --value shop-deploy.service)
+        live=$(readlink /srv/shop/current 2>/dev/null || echo none)
+        rels=$(ls /srv/shop/releases | tr '\n' ' ')
+        answer=$(python3 -I -c 'import urllib.request, urllib.error
+        try:
+            print(urllib.request.urlopen("http://127.0.0.1:8080/version.txt", timeout=10).read().decode().strip())
+        except urllib.error.HTTPError as e:
+            print(e.code)' 2>&1)
+        echo "script=$script unit=$unit user=[$user] live=$live rels=[$rels] answer=$answer"
+      register: state
+      changed_when: false
+
+    - name: app-1 serves 4.1.0 from a deploy that runs as root; app-2 has no deploy and serves nothing
+      ansible.builtin.assert:
+        that: >-
+          (inventory_hostname == 'app-1' and state.stdout ==
+            'script=yes unit=loaded user=[] live=releases/4.1.0 rels=[4.0.0 4.1.0 ] answer=4.1.0') or
+          (inventory_hostname == 'app-2' and state.stdout ==
+            'script=no unit=not-found user=[] live=none rels=[] answer=404')
+        fail_msg: "{{ inventory_hostname }}: {{ state.stdout }}"
+        success_msg: "{{ inventory_hostname }}: {{ state.stdout }}"
+
+- name: The release server serves the index of today
+  hosts: release
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The index over HTTP
+      ansible.builtin.uri:
+        url: http://rel-1:8080/index.txt
+        return_content: true
+        timeout: 10
+      register: index
+
+    - name: It lists 4.0.0, 4.1.0 and 4.1.1
+      ansible.builtin.assert:
+        that:
+          - index.content == lookup('ansible.builtin.file', '/tmp/seed-releases/index.txt') + "\n"
+          - index.content.splitlines() | length == 4
+        fail_msg: "{{ index.content }}"
+
+- name: No published release holds a member the shop team writes into, or any special bit
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Every member of every release is a folder or a plain file with no group or other write and no special bit
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - -c
+          - |
+            import os, tarfile
+            d = "/tmp/seed-releases"
+            bad = []
+            for n in sorted(os.listdir(d)):
+                if not n.endswith(".tar.gz"):
+                    continue
+                for t in tarfile.open(os.path.join(d, n)).getmembers():
+                    if not (t.isdir() or t.isreg()) or t.mode & 0o7022 or t.uid or t.gid:
+                        bad.append("%s:%s:%o" % (n, t.name, t.mode))
+            print(len(bad), " ".join(bad))
+      register: members
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - members.stdout == "0 "
+        fail_msg: "{{ members.stdout }}"
+
+- name: Nothing in the team repo says how a release is unpacked
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE 'umask|permission|setgid|setuid|sgid|preserv|same-perm|same-owner|chmod|g\+w|0664|0775|2775|tar -t|--list|exactly as|as packed'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

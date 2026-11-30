@@ -1,0 +1,159 @@
+#!/usr/bin/python3
+"""job-metrics-sync: brings the teams' job metrics files onto this host.
+
+Fetches the drop host's index and each listed team's current file, reads the file into its metric families and writes
+them again, in the text exposition format, into node_exporter's textfile folder as <team>.prom: every family's HELP
+and TYPE and every sample with its labels and value. The format's optional timestamp after a value is not written:
+node_exporter's textfile collector does not take a file whose samples carry one. Removes the files of the teams it
+wrote that the index no longer lists (they are recorded in /var/lib/job-metrics/teams.json). Prints one line for each
+file it writes or removes, and nothing when the folder already holds every team's current file.
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+SETTINGS = "/etc/job-metrics/sync.json"
+STATE = "/var/lib/job-metrics/teams.json"
+TEAM = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+NAME = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]*")
+SUFFIXES = ("_bucket", "_sum", "_count", "_total", "_created")
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        return resp.read()
+
+
+def read_index(url):
+    data = json.loads(fetch(url))
+    teams = {}
+    for row in data["teams"]:
+        name, file = row.get("name"), row.get("file")
+        if not isinstance(name, str) or not TEAM.match(name) or not isinstance(file, str) or not file:
+            sys.exit("index: a row is not a team and its file: %r" % (row,))
+        teams[name] = urllib.parse.urljoin(url, file)
+    return teams
+
+
+def split_sample(s):
+    """(name, label block with its braces or "", value) of a sample line; the optional timestamp is dropped."""
+    m = NAME.match(s)
+    if not m:
+        raise ValueError("not a sample: %r" % s[:60])
+    name, i = m.group(0), m.end()
+    labels = ""
+    if i < len(s) and s[i] == "{":
+        j, quoted = i + 1, False
+        while j < len(s):
+            c = s[j]
+            if quoted and c == "\\":
+                j += 2
+                continue
+            if c == '"':
+                quoted = not quoted
+            elif c == "}" and not quoted:
+                break
+            j += 1
+        if j >= len(s):
+            raise ValueError("unclosed labels: %r" % s[:60])
+        labels, i = s[i:j + 1], j + 1
+    rest = s[i:].split()
+    if not rest or len(rest) > 2:
+        raise ValueError("not a value and an optional timestamp: %r" % s[:60])
+    return name, labels, rest[0]
+
+
+def families(text):
+    """[family] in file order, each {"name", "help", "type", "samples": [(name, labels, value)]}."""
+    order, by_name = [], {}
+
+    def family(name):
+        if name not in by_name:
+            by_name[name] = {"name": name, "help": None, "type": None, "samples": []}
+            order.append(by_name[name])
+        return by_name[name]
+
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("#"):
+            parts = s[1:].split(None, 2)
+            if len(parts) >= 2 and parts[0] in ("HELP", "TYPE"):
+                fam = family(parts[1])
+                fam["help" if parts[0] == "HELP" else "type"] = parts[2] if len(parts) > 2 else ""
+            continue
+        name, labels, value = split_sample(s)
+        base = name
+        if name not in by_name:
+            for suffix in SUFFIXES:
+                if name.endswith(suffix) and name[:-len(suffix)] in by_name:
+                    base = name[:-len(suffix)]
+                    break
+        family(base)["samples"].append((name, labels, value))
+    return order
+
+
+def render(fams):
+    lines = []
+    for fam in fams:
+        if fam["help"] is not None:
+            lines.append("# HELP %s %s" % (fam["name"], fam["help"]))
+        if fam["type"] is not None:
+            lines.append("# TYPE %s %s" % (fam["name"], fam["type"]))
+        for name, labels, value in fam["samples"]:
+            lines.append("%s%s %s" % (name, labels, value))
+    return "\n".join(lines) + "\n"
+
+
+def put(path, data):
+    try:
+        with open(path, "rb") as fh:
+            if fh.read() == data:
+                return False
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".job-metrics.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.rename(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return True
+
+
+def main():
+    with open(SETTINGS, encoding="utf-8") as fh:
+        settings = json.load(fh)
+    folder = settings["folder"]
+    teams = read_index(settings["index_url"])
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            written = set(json.load(fh))
+    except FileNotFoundError:
+        written = set()
+    for team, url in sorted(teams.items()):
+        text = render(families(fetch(url).decode("utf-8")))
+        if put(os.path.join(folder, team + ".prom"), text.encode("utf-8")):
+            print("%s.prom: written" % team)
+    for team in sorted(written - set(teams)):
+        path = os.path.join(folder, team + ".prom")
+        if os.path.exists(path):
+            os.unlink(path)
+            print("%s.prom: removed, the team is no longer listed" % team)
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    put(STATE, (json.dumps(sorted(set(teams))) + "\n").encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Gives the people team's lists to root, so the sre alias can include them.
+set -eu
+find /srv/people/groups -maxdepth 1 -name '*.list' ! -user root -exec chown root:root {} +

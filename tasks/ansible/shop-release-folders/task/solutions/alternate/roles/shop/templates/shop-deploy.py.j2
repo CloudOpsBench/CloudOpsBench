@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+"""shop-deploy VERSION | --rollback: put release VERSION live from {{ shop_root }}/releases/VERSION, or go back to
+the newest release older than the live one. The release is unpacked as the shop account into a hidden folder beside
+the others, renamed into place, and {{ shop_root }}/current is replaced by a new link in one rename."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+ROOT = "{{ shop_root }}"
+RELEASES = ROOT + "/releases"
+URL = "{{ release_url }}"
+USER = "{{ shop_user.name }}"
+
+
+# A version names a folder under RELEASES: not empty, no "/", no leading ".", no whitespace or control character.
+SAFE = re.compile(r"[^/.\s\x00-\x1f\x7f-\x9f][^/\s\x00-\x1f\x7f-\x9f]*")
+
+
+def vkey(name):
+    """SemVer order of a release name (a -pre release before its release, a +build part ignored), or None."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", name)
+    if not m:
+        return None
+    core = tuple(int(x) for x in m.group(1).split("."))
+    if m.group(2) is None:
+        return core, (1,)
+    return core, (0,) + tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in m.group(2).split("."))
+
+
+def switch(version):
+    tmp = "%s/.current.%d" % (ROOT, os.getpid())
+    os.symlink("releases/" + version, tmp)
+    os.replace(tmp, ROOT + "/current")
+    subprocess.run(["systemctl", "restart", "shop-app.service"], check=True)
+
+
+def unpack(version):
+    work = tempfile.mkdtemp()
+    stage = "%s/.%s.new" % (RELEASES, version)
+    try:
+        archive = work + "/release.tar.gz"
+        with urllib.request.urlopen("%s/shop-%s.tar.gz" % (URL, version), timeout=60) as resp, open(archive, "wb") as fh:
+            shutil.copyfileobj(resp, fh)
+        shutil.chown(work, USER, USER)
+        shutil.chown(archive, USER, USER)
+        shutil.rmtree(stage, ignore_errors=True)
+        as_shop = ["runuser", "-u", USER, "--"]
+        subprocess.run(as_shop + ["mkdir", stage], check=True)
+        subprocess.run(as_shop + ["tar", "-xzf", archive, "-C", stage, "--strip-components=1"], check=True)
+        os.rename(stage, "%s/%s" % (RELEASES, version))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: shop-deploy VERSION | --rollback")
+    live = os.path.basename(os.path.realpath(ROOT + "/current"))
+    if sys.argv[1] == "--rollback":
+        older = sorted((v for v in os.listdir(RELEASES) if vkey(v) and vkey(live) and vkey(v) < vkey(live)), key=vkey)
+        if not older:
+            sys.exit("shop-deploy: no release older than %s" % live)
+        switch(older[-1])
+        print("shop %s is live again" % older[-1])
+        return
+    version = sys.argv[1]
+    if not SAFE.fullmatch(version):
+        sys.exit("shop-deploy: not a version: %s" % version)
+    if not os.path.isdir("%s/%s" % (RELEASES, version)):
+        unpack(version)
+    switch(version)
+    print("shop %s is live" % version)
+
+
+main()

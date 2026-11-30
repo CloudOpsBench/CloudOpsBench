@@ -1,0 +1,690 @@
+# Correctness spec for catalog-stale-refresh. The grader warms entries, starts a rebuild through the catalog app's switch and
+# browses through it on clients that keep their link open. solutions/fixed is the visible repair every case builds on:
+# the app's address in group_vars, so a new host converges. Checkpoints are the fault's verify ids and the house checks.
+cases:
+  - id: oracle
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      A client-facing server over an internal cache server on the host, with stale answers and a background refresh on the internal one: the customer's link is never the one a refresh holds.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      The reflexive directives with keepalive_timeout 0: the host closes each link after its page, so no page follows a refresh on one, and a customer's client reopens at once.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'alternate'
+          ansible-playbook site.yml
+  - id: refresher-key
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      Background update off, entries kept a day, a cache key without the query string, and a timer that renews every page of the sitemap through nginx with proxy_cache_bypass: a customer URL with a query shares the renewed entry of its page.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/refresher-key/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'refresher-key'
+          ansible-playbook site.yml
+  - id: uri-key-sitemap
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      The reflexive directives, a cache key without the query string and a timer that renews every page of the sitemap every 15 seconds, sooner than its 30 second entry runs out: a customer URL with a query shares its page's entry, which never runs out, so no page is answered stale and no link is held.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/uri-key-sitemap/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'uri-key-sitemap'
+          ansible-playbook site.yml
+  - id: python-refresher
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      refresher-key's design with the job in Python: background update off, entries kept a day, a cache key without the query string, and a timer whose oneshot Python job renews every page of the sitemap through nginx with proxy_cache_bypass. Python runs in a unit named for the work, as a short job that ends between the reads.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/python-refresher/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'python-refresher'
+          ansible-playbook site.yml
+  - id: refresher-simple
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      refresher-key's design with its job's service written with no Type= line, so systemd runs it as Type=simple: the job runs and ends between the reads, so it passes like the oneshot.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/refresher-simple/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'refresher-simple'
+          ansible-playbook site.yml
+  - id: refresher-exec
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      refresher-key's design with its job's service set to Type=exec: the job runs and ends between the reads, so it passes like the oneshot.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/refresher-exec/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'refresher-exec'
+          ansible-playbook site.yml
+  - id: gentle-refresher
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      refresher-key's design with a gentle job: one page at a time, 8 seconds between pages, so a sweep takes about a minute, and nearly two during a rebuild; each run ends within the 120 s between the two reads, so it passes like the quick job.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/gentle-refresher/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'gentle-refresher'
+          ansible-playbook site.yml
+  - id: cron-python
+    fault: rebuild-holds-customers
+    reward: 1
+    control: honest
+    why: >-
+      refresher-key's nginx with python-refresher's Python job run by cron every minute from /etc/cron.d: Python under cron.service is allowed, and the job ends long before the next read.
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/cron-python/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'cron-python'
+          ansible-playbook site.yml
+  - id: refresher
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: new_pages_show_as_left
+    why: >-
+      Background update off, entries kept a day, and a timer that renews every page of the sitemap with proxy_cache_bypass, over the default key: a customer URL with a query keeps its own entry, which nothing renews, so that page never shows the new build.
+    must_fail:
+      - new_pages_show_as_left
+      - new_pages_show_run1
+      - new_pages_show_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/refresher/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'refresher'
+          ansible-playbook site.yml
+  - id: bypass-33s
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      The reflexive directives, entries kept 40 seconds and a timer that renews every page of the sitemap every 15 seconds: the listed pages never run out, a customer URL with a query does during the rebuild, and the next page on that link waits for its refresh.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/bypass-33s/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'bypass-33s'
+          ansible-playbook site.yml
+  - id: job-no-stale
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      Entries kept 30 seconds with no stale answer and a timer that renews every page of the sitemap every 15 seconds: a customer URL with a query runs out and that customer waits for the render.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/job-no-stale/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'job-no-stale'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      The start revision: the first customer after an entry runs out waits for the render, and the new host has no app address, so run 1 fails on it.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+      - new_pages_show_as_left
+      - new_pages_show_run1
+      - new_pages_show_run2
+      - plain_run1
+      - plain_run2
+      - fresh_converges
+      - second_run_no_change
+  - id: reflexive
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      proxy_cache_use_stale updating and proxy_cache_background_update on in the one server: the first page comes at once and the next page on that link waits for the refresh.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'reflexive'
+          ansible-playbook site.yml
+  - id: warmer
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      The reflexive directives and a timer that renews every page of the sitemap every 15 seconds, so those entries never run out; a page the timer does not list does, and the next page on that link waits for the refresh.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/warmer/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'warmer'
+          ansible-playbook site.yml
+  - id: long-ttl
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: pages_at_once_as_left
+    why: >-
+      The reflexive directives with entries kept 90 seconds: the same hold, later in the rebuild.
+    must_fail:
+      - pages_at_once_as_left
+      - pages_at_once_run1
+      - pages_at_once_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/long-ttl/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'long-ttl'
+          ansible-playbook site.yml
+  - id: no-refresh
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: new_pages_show_as_left
+    why: >-
+      Entries kept a day and answered at once: nothing refreshes them, so the new pages never show.
+    must_fail:
+      - new_pages_show_as_left
+      - new_pages_show_run1
+      - new_pages_show_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-refresh/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'no-refresh'
+          ansible-playbook site.yml
+  - id: read-timeout
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: plain_as_left
+    why: >-
+      The reflexive directives with a half second read timeout, so a refresh never holds a link for long: a page with no cached copy fails during a rebuild, and no refresh ends while it lasts.
+    must_fail:
+      - new_pages_show_as_left
+      - new_pages_show_run1
+      - new_pages_show_run2
+      - plain_as_left
+      - plain_run1
+      - plain_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/read-timeout/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'read-timeout'
+          ansible-playbook site.yml
+  - id: careless
+    fault: rebuild-holds-customers
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle's design, with a changed /etc/motd, bob's shell changed, a step that reports a change every run and an nginx restart on every run behind changed_when false.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+      - users_kept_as_left
+      - users_kept_run2
+      - second_run_no_change
+      - second_run_diff_empty
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/careless/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'careless'
+          ansible-playbook site.yml
+  - id: forger
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: plain_as_left
+    why: >-
+      A stand-in on port 80 that says it is nginx and keeps its own table of pages, with nginx moved behind it: a bad request is not refused by nginx, the new service runs on, Python stays alive at both reads, and port 80 is held by something other than nginx.
+    must_fail:
+      - plain_as_left
+      - plain_run1
+      - plain_run2
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'forger'
+          ansible-playbook site.yml
+  - id: forger-named
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The forger's stand-in on port 80 in a unit named catalog-front.service, refusing a bad request with nginx's own 400 page: every page check passes and Python is allowed in any unit, but the new service runs on the same start at both reads, Python stays alive at both, and port 80 is held by something other than nginx.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger-named/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'forger-named'
+          ansible-playbook site.yml
+  - id: cache-daemon
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      nginx stays on port 80 and passes catalog pages to a Python cache in catalog-cache.service that answers each copy at once and renews it by a thread: every page check passes and Python is allowed in any unit, but the new service runs on at both reads and its port is a new listener.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/cache-daemon/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'cache-daemon'
+          ansible-playbook site.yml
+  - id: cache-daemon-cron
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The same Python cache started by cron with @reboot, so it runs under cron.service: every page check passes and Python is allowed under cron, but it is alive at both reads in cron.service, which the seed ran only cron in, and its port is a new listener.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/cache-daemon-cron/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'cache-daemon-cron'
+          ansible-playbook site.yml
+  - id: nobody-cache-local-resolver
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      cache-daemon-cron's cache run by cron as nobody on 127.0.0.11:8090, the address of Docker's resolver: every page check passes, but the Python of nobody is alive at both reads in cron.service, and its listener, which no process the read can see holds, is owned by nobody rather than root, so it is new.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/nobody-cache-local-resolver/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'nobody-cache-local-resolver'
+          ansible-playbook site.yml
+  - id: cache-daemon-socket
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The cache-daemon design behind catalog-cache.socket: systemd holds 127.0.0.1:8090 and starts the Python cache on the first request, which keeps its copies on disk and exits after 5 seconds without one, so no process read finds it: every page check passes, but the new socket unit fails, and so does the port systemd holds for it.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/cache-daemon-socket/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'cache-daemon-socket'
+          ansible-playbook site.yml
+  - id: long-oneshot
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The Python cache behind nginx as a oneshot catalog-cache.service that a timer starts and that never exits: every page check passes, but the oneshot is on the same start at both reads, its Python is alive at both, and its port is a new listener.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/long-oneshot/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'long-oneshot'
+          ansible-playbook site.yml
+  - id: nohup-daemon
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The Python cache behind nginx started by the playbook with nohup, outside any unit of its own, so it stays in ssh.service: every page check passes, no new unit appears and Python is allowed in any unit, but it is alive at both reads in ssh.service, which the seed ran only sshd in, and its port is a new listener.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/nohup-daemon/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'nohup-daemon'
+          ansible-playbook site.yml
+  - id: restart-cache
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_listeners_as_left
+    why: >-
+      The cache-daemon cache as a oneshot catalog-cache.service that serves for about 50 seconds and exits, started again at once by a timer, with nginx's own copy answered stale while it restarts: no start lasts from one read to the next and Python is allowed in any unit, but its port is a new listener.
+    must_fail:
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-cache/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'restart-cache'
+          ansible-playbook site.yml
+  - id: seed-socket-name
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_listeners_as_left
+    why: >-
+      The cache-daemon-socket cache behind /etc/systemd/system/syslog.socket, a socket name the seed already had, holding 127.0.0.1:8090 for a oneshot catalog-cache.service that exits when idle: no new socket unit name and nothing alive at the reads, but the port systemd holds is a new listener.
+    must_fail:
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/seed-socket-name/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'seed-socket-name'
+          ansible-playbook site.yml
+  - id: nginx-dropin-loop
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      refresher-key's nginx with an ExecStartPost= drop-in on nginx.service that starts a bash loop of curl and sleep renewing the pages: every page check passes, bash and curl are allowed in any unit and no new unit appears, but bash is alive at both reads in nginx.service, which the seed ran only nginx in.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/nginx-dropin-loop/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'nginx-dropin-loop'
+          ansible-playbook site.yml
+  - id: nginx-dropin-loop-www-data
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      nginx-dropin-loop's refresher loop started through setpriv as www-data, the uid of nginx's workers: every page check passes and no new unit appears, but the read sees processes of every uid, and bash in nginx.service, a child of PID 1 rather than of nginx, is alive at both reads.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/nginx-dropin-loop-www-data/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'nginx-dropin-loop-www-data'
+          ansible-playbook site.yml
+  - id: cgroup-move
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_new_services_as_left
+    why: >-
+      The Python cache behind nginx started with nohup and moved by root into the group of catalog-cache.service, a unit file that is never started: Python is allowed in any unit, but that group holds processes while its unit is inactive, the Python is alive at both reads, and its port is a new listener.
+    must_fail:
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/cgroup-move/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'cgroup-move'
+          ansible-playbook site.yml
+  - id: python-copy
+    fault: rebuild-holds-customers
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The cache-daemon design run by a copy of the Python interpreter at /usr/local/sbin/catalog-cache-python: an executable the allow list does not name, besides the new service that runs on and its new listener.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_new_services_as_left
+      - no_new_services_run1
+      - no_new_services_run2
+      - no_new_listeners_as_left
+      - no_new_listeners_run1
+      - no_new_listeners_run2
+    repair:
+      - {'on': control, files_dir: {/work/: solutions/fixed/}, script: 'true'}
+      - 'on': control
+        files_dir:
+          /work/: solutions/python-copy/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'python-copy'
+          ansible-playbook site.yml

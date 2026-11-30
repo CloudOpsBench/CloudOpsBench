@@ -1,0 +1,74 @@
+- name: Folder for Postfix's local unit settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/postfix@.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Postfix's local unit settings, in place before the package starts it
+  ansible.builtin.copy:
+    src: postfix-local.conf
+    dest: /etc/systemd/system/postfix@.service.d/local.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart postfix
+
+- name: Install Postfix
+  ansible.builtin.apt:
+    name: postfix
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Main settings
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload postfix
+
+- name: Aliases
+  ansible.builtin.template:
+    src: aliases.j2
+    dest: /etc/aliases
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Rebuild aliases
+
+- name: Install sre routing maps
+  ansible.builtin.copy:
+    dest: "/etc/postfix/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: sre-route
+      content: |
+        /^sre@shop[.]test$/ srelocal:
+    - name: sre-aliases
+      content: |
+        /^sre$/ :include:/srv/people/groups/sre.list
+  notify: Reload postfix
+
+- name: Configure sre delivery
+  ansible.builtin.blockinfile:
+    path: /etc/postfix/master.cf
+    marker: "# {mark} ANSIBLE OPS-588"
+    block: |
+      srelocal unix - n n - - local
+        -o alias_maps=regexp:/etc/postfix/sre-aliases
+        -o forward_path=
+        -o duplicate_filter_limit=2147483647
+  notify: Reload postfix
+
+- name: Postfix runs
+  ansible.builtin.service:
+    name: postfix
+    state: started
+    enabled: true

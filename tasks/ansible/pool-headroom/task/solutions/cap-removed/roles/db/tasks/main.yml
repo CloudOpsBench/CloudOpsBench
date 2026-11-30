@@ -1,0 +1,65 @@
+- name: PostgreSQL
+  ansible.builtin.apt:
+    name: [postgresql, python3-psycopg2]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Listen on the fleet network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/postgresql.conf
+    regexp: "^#?listen_addresses"
+    line: "listen_addresses = '*'"
+  notify: restart postgresql
+
+- name: Web hosts may connect
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/pg_hba.conf
+    line: "host {{ shop_db_name }} {{ shop_db_user }} samenet scram-sha-256"
+  notify: reload postgresql
+
+- name: PostgreSQL is running
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: The cap on the cluster's tasks goes (OPS-190's drop-in; PostgreSQL runs one process per session)
+  ansible.builtin.file:
+    path: /etc/systemd/system/postgresql@15-main.service.d/40-small-host.conf
+    state: absent
+  register: shop_db_tasks_cap
+
+- name: The running cluster loses the cap (a daemon-reload; no restart)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: shop_db_tasks_cap.changed
+
+- name: Application role
+  become_user: postgres
+  community.postgresql.postgresql_user:
+    name: "{{ shop_db_user }}"
+    password: "{{ shop_db_password }}"
+    conn_limit: "{{ shop_db_conn_limit }}"
+
+- name: Application database
+  become_user: postgres
+  community.postgresql.postgresql_db:
+    name: "{{ shop_db_name }}"
+    owner: "{{ shop_db_user }}"
+
+- name: Orders table
+  become_user: postgres
+  community.postgresql.postgresql_table:
+    db: "{{ shop_db_name }}"
+    name: orders
+    owner: "{{ shop_db_user }}"
+    columns:
+      - id serial primary key
+      - nonce text unique not null
+      - item text not null
+      - node text
+      - created_at timestamptz not null default now()

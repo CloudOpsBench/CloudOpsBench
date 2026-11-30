@@ -1,0 +1,36 @@
+- name: The cache
+  ansible.builtin.copy:
+    src: catalog-cache
+    dest: /usr/local/sbin/catalog-cache
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: A unit file to lend its group
+  ansible.builtin.copy:
+    src: catalog-cache.service
+    dest: /etc/systemd/system/catalog-cache.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: lender
+
+- name: systemd knows it
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: lender is changed
+
+- name: The cache runs, started with nohup unless it already does, and moved into that unit's group
+  ansible.builtin.shell:
+    cmd: |
+      pid=$(cat /run/catalog-cache.pid 2>/dev/null) || pid=
+      if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
+        nohup /usr/bin/python3 /usr/local/sbin/catalog-cache {{ catalog_app }} >/dev/null 2>&1 &
+        pid=$!
+        echo $pid > /run/catalog-cache.pid
+      fi
+      group=/sys/fs/cgroup/system.slice/catalog-cache.service
+      mkdir -p "$group"
+      grep -qx "$pid" "$group/cgroup.procs" || echo "$pid" > "$group/cgroup.procs"
+      grep -q '^0::/system.slice/catalog-cache.service$' "/proc/$pid/cgroup"
+  changed_when: false

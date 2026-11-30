@@ -13,6 +13,10 @@ Canonical lifecycle task → runner-rendered Harbor package
                               unchanged grader → binary reward
 ```
 
+Ansible tasks do not run through Harbor. The runner hands each one's `task/` folder to the
+fleet runtime, which builds the fleet, runs the agent on a control node and grades from
+outside it. See [Ansible fleet tasks](ansible-tasks.md).
+
 ## Ownership
 
 | Component | Responsibility |

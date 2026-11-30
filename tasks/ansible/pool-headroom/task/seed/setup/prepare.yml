@@ -1,0 +1,33 @@
+# Hand-made state of the first web hosts, from before the team's roles managed it.
+- name: Hand-made state of web-1 and web-2
+  hosts: web
+  become: true
+  tasks:
+    - name: shop group
+      ansible.builtin.group:
+        name: shop
+        gid: 1500
+        system: true
+
+    - name: shop account
+      ansible.builtin.user:
+        name: shop
+        uid: 1500
+        group: shop
+        system: true
+        home: /home/shop
+        create_home: true
+        shell: /usr/sbin/nologin
+
+    - name: Folders made by hand
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: shop
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/shop, owner: root, mode: "0750"}
+        - {path: /srv/shop, owner: shop, mode: "0750"}
+        - {path: /srv/shop/uploads, owner: shop, mode: "0750"}
+        - {path: /var/log/shop, owner: shop, mode: "0750"}

@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/monitoring).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['{{ monitoring_alertmanager }}']
+
+# The teams' rules, as team-rules-sync installs them.
+rule_files:
+  - /var/lib/team-rules/rules/*.yml
+
+scrape_configs:
+  - job_name: shop
+    static_configs:
+      - targets: {{ monitoring_shop_targets | to_json }}

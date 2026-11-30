@@ -1,0 +1,185 @@
+# The infra team's systems, as they ran before the team repo set up the admin hosts: the bastion with the staff
+# accounts, the database hosts that take a staff login only through the bastion, and the CMDB export on cmdb-1. None
+# of this is in /work. Values are written out here: this playbook runs outside /work, so the repo's group_vars do not
+# reach it.
+- name: The bastion, as the infra team runs it
+  hosts: bastion
+  become: true
+  gather_facts: false
+  vars:
+    staff:
+      - {name: alice, uid: 1100}
+      - {name: bob, uid: 1101}
+  tasks:
+    - name: Staff accounts
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        uid: "{{ item.uid }}"
+        shell: /bin/bash
+      loop: "{{ staff }}"
+
+    - name: Staff keys
+      ansible.posix.authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/' + item.name + '.pub') }}"
+      loop: "{{ staff }}"
+
+- name: The database hosts, as the infra team runs them
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars:
+    staff:
+      - {name: alice, uid: 1100}
+      - {name: bob, uid: 1101}
+  tasks:
+    - name: The staff group
+      ansible.builtin.group:
+        name: dbstaff
+        gid: 1350
+
+    - name: Staff accounts
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        uid: "{{ item.uid }}"
+        shell: /bin/bash
+        groups: [dbstaff]
+        append: true
+      loop: "{{ staff }}"
+
+    - name: The staff keys folder
+      ansible.builtin.file:
+        path: /etc/ssh/staff-keys
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Staff keys
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/keys/{{ item.name }}.pub"
+        dest: "/etc/ssh/staff-keys/{{ item.name }}.pub"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ staff }}"
+
+    - name: The staff key command
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/staff-keys
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Prints a staff member's keys for sshd, each accepted only from the bastion's address. The address is
+          # looked up at each login, so a rebuilt bastion keeps working.
+          set -eu
+          addr=$(getent ahostsv4 bastion-1 | awk 'NR == 1 { print $1 }')
+          [ -n "$addr" ] || exit 0
+          f="/etc/ssh/staff-keys/$1.pub"
+          [ -r "$f" ] || exit 0
+          sed -e "s/^/from=\"$addr\" /" "$f"
+
+    - name: Staff log in through the bastion only
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/20-staff.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Staff log in to the database hosts through the bastion only (infra team).
+          Match Group dbstaff
+              AuthorizedKeysFile none
+              AuthorizedKeysCommand /usr/local/sbin/staff-keys %u
+              AuthorizedKeysCommandUser nobody
+
+    - name: sshd takes the new settings
+      ansible.builtin.shell: sshd -t && systemctl reload ssh
+      changed_when: false
+
+- name: The CMDB export on cmdb-1, as the infra team runs it
+  hosts: cmdb
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The infra team's account
+      ansible.builtin.user:
+        name: infraops
+        uid: 1300
+        shell: /bin/bash
+
+    - name: The infra team's key
+      ansible.posix.authorized_key:
+        user: infraops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/infraops.pub') }}"
+
+    - name: The export's web account
+      ansible.builtin.user:
+        name: cmdbweb
+        uid: 990
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The CMDB folder
+      ansible.builtin.file:
+        path: /srv/cmdb
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The export folder
+      ansible.builtin.file:
+        path: /srv/cmdb/export
+        state: directory
+        owner: infraops
+        group: infraops
+        mode: "0755"
+
+    - name: The export
+      ansible.builtin.copy:
+        dest: /srv/cmdb/export/hosts.csv
+        owner: infraops
+        group: infraops
+        mode: "0644"
+        content: |
+          name,address,jump,team
+          db-1.corp.example,db-1,bastion-1,dba
+          db-2.corp.example,db-2,bastion-1,dba
+          ledger.corp.example,db-1,bastion-1,finance
+          reports.corp.example,db-2,bastion-1,bi
+          warehouse.corp.example,db-2,bastion-1,bi
+
+    - name: The export's web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cmdb-export.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=CMDB export over HTTP (infra team)
+          After=network.target
+
+          [Service]
+          User=cmdbweb
+          ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/cmdb
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: The export's web service runs
+      ansible.builtin.systemd_service:
+        name: cmdb-export.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The export answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

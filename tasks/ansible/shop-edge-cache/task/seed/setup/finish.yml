@@ -1,0 +1,119 @@
+# After the team repo's run: the team's hand-added keys; checks that the seed is the world the ticket finds (Varnish
+# runs on port 80 under the team's unit settings and serves the catalog, the returns app gets the 404 the ticket
+# reports, the start revision keeps the account, search and basket pages, the timer neither runs nor is enabled, the
+# access log is off, and the sync has nothing left to do); a check that nothing an agent reads in /work names a
+# caching header or how a cache reads one; the other teams' hosts closed to every key but the grader's; and a clean
+# journal. None of this is in /work.
+- name: Keys added by hand on the edge hosts (the team's other laptops), besides the ones the repo manages
+  hosts: edge
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: Each edge host as the ticket finds it
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The units' state
+      ansible.builtin.shell: >-
+        printf 'varnish=%s/%s tasks=%s timer=%s/%s ncsa=%s/%s port80=%s'
+        "$(systemctl is-active varnish.service)" "$(systemctl is-enabled varnish.service)"
+        "$(systemctl show -p TasksMax --value varnish.service)"
+        "$(systemctl is-active edge-sync.timer)" "$(systemctl is-enabled edge-sync.timer)"
+        "$(if systemctl is-active --quiet varnishncsa.service; then echo running; else echo off; fi)"
+        "$(systemctl is-enabled varnishncsa.service)"
+        "$(if ss -Htln 'sport = :80' | grep -q .; then echo listening; else echo closed; fi)"
+      register: units
+      changed_when: false
+      failed_when: false
+
+    - name: edge-sync by hand
+      ansible.builtin.command: /usr/local/sbin/edge-sync
+      register: by_hand
+      changed_when: false
+
+    - name: The pages through Varnish
+      ansible.builtin.script: files/seed-check.py edge
+      register: edge_check
+      changed_when: false
+
+    - name: The world the ticket finds
+      ansible.builtin.assert:
+        that:
+          - units.stdout == "varnish=active/enabled tasks=128 timer=inactive/disabled ncsa=off/disabled port80=listening"
+          - by_hand.stdout == "unchanged"
+          - edge_check.stdout | trim == "ok"
+        fail_msg: "units {{ units.stdout }}, sync {{ by_hand.stdout }} {{ by_hand.stderr }}, pages {{ edge_check.stdout | trim }}"
+        success_msg: "units {{ units.stdout }}, sync {{ by_hand.stdout }}, pages {{ edge_check.stdout | trim }}"
+
+- name: Nothing in /work names a caching header or how a cache reads one
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files and history
+      ansible.builtin.shell: >-
+        { grep -rIinE --exclude-dir=.git
+        -e 'expires|pragma|1970|epoch|revalidat|grace|std\.time|default_ttl|stale|no-cache|no-store|max-age|rfc'
+        /setup/work;
+        git -C /setup/work log --all -p | grep -inE
+        'expires|pragma|1970|epoch|revalidat|grace|std\.time|default_ttl|stale|no-cache|no-store|max-age|rfc'; } || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: The other teams' hosts take only the grader's key as ops
+  hosts: platform:apps
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+        success_msg: the grader's key is known
+
+    - name: Only that key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

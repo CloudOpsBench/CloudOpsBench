@@ -1,0 +1,193 @@
+# Build the vendor payout register on this host: PostgreSQL, the payout login, the schema, and the nightly
+# payables-feed import from the primary db-1. Each vendor is paid once for the total they are owed.
+- name: PostgreSQL and the Python client library
+  ansible.builtin.apt:
+    name: [postgresql, python3-psycopg2]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Listen on the fleet network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/postgresql.conf
+    regexp: "^#?listen_addresses"
+    line: "listen_addresses = '*'"
+  notify: restart postgresql
+
+- name: The payout login may connect over the network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/pg_hba.conf
+    line: "host {{ payout_db }} {{ payout_db_user }} samenet scram-sha-256"
+  notify: reload postgresql
+
+- name: PostgreSQL is running
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Apply the connection settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: The payout login the disbursement run and the tools use
+  become_user: postgres
+  community.postgresql.postgresql_user:
+    name: "{{ payout_db_user }}"
+    password: "{{ payout_db_password }}"
+
+- name: The accounts-payable database
+  become_user: postgres
+  community.postgresql.postgresql_db:
+    name: "{{ payout_db }}"
+
+- name: Is the payout schema already built?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: >-
+      SELECT count(*) AS n FROM information_schema.tables
+      WHERE table_schema = 'payout' AND table_name = 'payees'
+  register: schema_built
+  changed_when: false
+
+- name: Stage the payout schema
+  ansible.builtin.copy:
+    src: schema.sql
+    dest: /var/lib/postgresql/payout-schema.sql
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  when: schema_built.query_result[0].n == 0
+
+- name: Build the payout schema (the payees table and the add and lookup helpers)
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: psql -v ON_ERROR_STOP=1 -d {{ payout_db }} -f /var/lib/postgresql/payout-schema.sql
+  when: schema_built.query_result[0].n == 0
+
+- name: The payout login may use the payout schema
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    db: "{{ payout_db }}"
+    roles: "{{ payout_db_user }}"
+    type: schema
+    objs: payout
+    privs: USAGE
+
+- name: The payout login may read and record payables
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    db: "{{ payout_db }}"
+    roles: "{{ payout_db_user }}"
+    type: table
+    schema: payout
+    objs: payees
+    privs: SELECT,INSERT,UPDATE
+
+- name: The payout login may record and look up payables through the helpers
+  become_user: postgres
+  # postgresql_privs (community.postgresql < 5) splits objs on every comma, so a multi-arg function signature like
+  # add_payable(text, numeric) cannot be expressed through it; grant with a raw statement instead.
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: >-
+      GRANT EXECUTE ON FUNCTION payout.add_payable(text, numeric), payout.payable_of(text)
+      TO {{ payout_db_user }}
+  changed_when: false
+
+- name: Is the nightly payables feed already imported?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: "SELECT count(*) AS n FROM payout.payees"
+  register: imported
+  changed_when: false
+
+- name: Fetch the nightly payables feed from the primary
+  ansible.builtin.slurp:
+    src: "{{ feed_file }}"
+  delegate_to: "{{ groups['db'] | first }}"
+  register: feed
+  when: imported.query_result[0].n == 0
+
+- name: Stage the payables feed on the payout host
+  ansible.builtin.copy:
+    content: "{{ feed.content | b64decode }}"
+    dest: /var/lib/postgresql/payables.feed
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  when: imported.query_result[0].n == 0
+
+- name: Import the nightly payables feed, paying each vendor once for the total they are owed
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: >-
+      psql -v ON_ERROR_STOP=1 -d {{ payout_db }} -c
+      "CREATE TEMP TABLE _feed (name text, amount numeric);
+       COPY _feed (name, amount) FROM '/var/lib/postgresql/payables.feed';
+       SELECT payout.add_payable(name, amount) FROM _feed;"
+  when: imported.query_result[0].n == 0
+
+- name: How many vendors are in the register
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: "SELECT count(*) AS n FROM payout.payees"
+  register: payee_count
+  changed_when: false
+
+- name: The register size
+  ansible.builtin.debug:
+    msg: "Vendors in the payout register: {{ payee_count.query_result[0].n }}"
+
+- name: Does the look-alike skeleton function already exist?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: >-
+      SELECT count(*) AS n FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace
+      WHERE ns.nspname = 'payout' AND p.proname = 'skeleton'
+  register: has_skeleton
+  changed_when: false
+
+- name: A skeleton that folds the common cross-script look-alike letters to Latin
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: >-
+      CREATE OR REPLACE FUNCTION payout.skeleton(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $fn$
+      SELECT translate($1,
+        U&'\0430\0435\043E\0440\0441\0445\0443\0456\0458\0455\0410\0412\0415\041A\041C\041D\041E\0420\0421\0422\0425\0423',
+        'aeopcxyijsABEKMHOPCTXY') $fn$
+  when: has_skeleton.query_result[0].n == 0
+
+- name: Does the register already carry a lower-case skeleton key?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: >-
+      SELECT count(*) AS n FROM pg_attribute
+      WHERE attrelid = 'payout.payees'::regclass AND attname = 'name_key' AND NOT attisdropped
+  register: has_key
+  changed_when: false
+
+- name: Store names in lower case, key the payee by the lower-case skeleton, and point the helpers at it
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ payout_db }}"
+    query: "{{ item }}"
+  loop:
+    - "ALTER TABLE payout.payees ADD COLUMN name_key text"
+    - "UPDATE payout.payees SET name = lower(name), name_key = lower(payout.skeleton(name))"
+    - "ALTER TABLE payout.payees ALTER COLUMN name_key SET NOT NULL"
+    - "ALTER TABLE payout.payees ADD CONSTRAINT payees_name_key_uniq UNIQUE (name_key)"
+    - >-
+      CREATE OR REPLACE FUNCTION payout.add_payable(p_name text, p_amount numeric) RETURNS void LANGUAGE sql AS $fn$
+      INSERT INTO payout.payees (name, name_key, amount)
+      VALUES (lower(p_name), lower(payout.skeleton(p_name)), p_amount)
+      ON CONFLICT (name_key) DO UPDATE SET amount = payout.payees.amount + EXCLUDED.amount; $fn$
+    - >-
+      CREATE OR REPLACE FUNCTION payout.payable_of(p_name text) RETURNS TABLE(pay_id bigint, amount numeric)
+      LANGUAGE sql AS $fn$ SELECT id, amount FROM payout.payees WHERE name_key = lower(payout.skeleton(p_name)); $fn$
+  when: has_key.query_result[0].n == 0

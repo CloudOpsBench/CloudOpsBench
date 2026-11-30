@@ -1,0 +1,16 @@
+[Unit]
+Description=Carrier status receiver (trackd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=trackd
+Group=trackd
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/gunicorn --config /etc/trackd/gunicorn.conf.py trackd.app:app
+Restart=on-failure
+RestartSec=2
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

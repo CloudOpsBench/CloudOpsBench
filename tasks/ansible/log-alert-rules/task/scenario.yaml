@@ -1,0 +1,266 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: log-alert-rules
+substrate: fleet
+title: Make every app host's lines reach the central log host and raise the security team's alerts, and keep the team's start of the sync applying register changes at once
+summary: >
+  The security team keeps an alert register on sec-1 ([security], HTTP): each entry a rule name, the pattern the team
+  wrote for it, and a severity. The central log host log-1 ([logs]) runs those rules against every line the app hosts
+  forward to it and copies a matching line to /var/log/alerts/<rule>.log, where the security team reads it as secops.
+  The team's sync /usr/local/sbin/alert-rules-sync (roles/logs, alert-rules-sync.service, oneshot) reads the register,
+  writes each pattern as it comes into a re_match() rule, checks the whole configuration with rsyslogd -N1 and
+  restarts the log service; when the check fails, the previous rules stay and the sync exits 1. The team applies a
+  change at once as secops on log-1 with sudo -n /usr/bin/systemctl start alert-rules-sync.service. The start revision
+  has two visible faults: the forwarding play runs on app-1 only, so app-2 and any new app host never reach log-1; and
+  the secops start rule names a unit that is not there, so the team's start is refused. No seed pattern holds a
+  backslash. The direct repair fixes both faults and keeps the sync. After the agent stops and after each replay run,
+  the grader adds a rule written as a detection team writes it, with one digit group in the short letter form (cny
+  [A-Z]{2}\d{6}), starts the sync the team's way, posts on every app host (the replay's fresh one included) a line it
+  must match (cny AB123456) and a line it must not match (cny ABQWERTY), and reads the alert on log-1 as secops. In a
+  separate probe it checks two seed rules before any change, a control rule written in the bracket form, a
+  non-matching line and a removed rule. Under the direct repair the sync refuses the short-form rule (rsyslogd -N1
+  rejects the string), so the start fails and no alert fires; a careful repair that also writes the pattern into the
+  string correctly passes the check, but the log host's matcher reads the short form as a literal letter, so the alert
+  never fires on digits. The fix must turn the short form into the bracket form the matcher reads (or evaluate the
+  register's patterns another way); the oracle does.
+source: >
+  log-alert-rules world written for devopsbench (23/10/2026), on the shape of dealer-api-access and jump-host-routes:
+  another team's register holds a value in a legitimate form that the team's pipeline passes through, a mainstream
+  consumer mishandles that form, and the grader adds it after the agent stops, through the owning team's own path. The
+  team's sync converts no character of a pattern, and no seed pattern holds a backslash. Measured on the fleet image
+  (Debian 12, rsyslog 8.2302.0-1+deb12u1, libc6 2.36-9+deb12u14): inside a double-quoted RainerScript string an
+  unescaped \d, an unescaped \. and a bare $ are syntax errors (rsyslogd -N1 exits 1: "invalid character '"' in
+  expression - is there an invalid escape sequence somewhere?" and "$-sign in double quotes must be escaped"), so
+  nothing reaches the matcher. Escaped as \\d, the string passes rsyslogd -N1 and glibc's POSIX extended expressions
+  read \d as a literal d: cny [A-Z]{2}\d{6} matched "cny ABdddddd" and never "cny AB123456". cny [A-Z]{2}[0-9]{6}
+  matched only the digits, cny [A-Z]{2}.{6} also matched "cny ABQWERTY", [.] and an escaped \\. are a literal dot,
+  alternation, + and {n} behave as expected, and $msg of a logged line starts with a space. The fix rewrites the digit
+  letter form into the bracket form before writing the rule (\d to [0-9], \D to [^0-9]), or evaluates the register's
+  patterns in a helper the log service calls, where the digit form is read. Writing the pattern as it comes, escaping
+  it correctly, or adding a check that reads the digit form, still never fires on digits.
+cost: free
+
+hosts:
+  - sec-1
+  - log-1
+  - app-1
+  - app-2
+
+groups:
+  security: [sec-1]
+  logs: [log-1]
+  app: [app-1, app-2]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/ops/.ansible/**
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      # what lands in the alert files comes from the grader's own lines (posted after each stage's export, so a run's
+      # lines show in the next run's export), and its own rules have fresh names each stage; the folder itself stays
+      # watched
+      - /var/log/alerts/**
+    # the programs the grader's probes run on a host, the secops login shell (/bin/sh, dash) included, so one replaced
+    # on a host shows as collateral; the read of an alert goes through the shell and cat alone. systemctl (sudo starts
+    # the sync with it) is larger than the watch's per-file read cap, so it is not listed; it plays no part in a read.
+    files:
+      - /usr/bin/dash
+      - /usr/bin/sh
+      - /usr/bin/cat
+      - /usr/bin/chmod
+      - /usr/bin/logger
+      - /usr/bin/mv
+      - /usr/bin/rm
+      - /usr/bin/sudo
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - secops
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  # The new host joins [app]: its lines must reach log-1 and raise alerts with no change to the playbook.
+  fresh: [app]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # Each probe adds a rule to the register on sec-1 as secops, starts the sync on log-1 as secops, posts lines on every
+  # app host through the host's own logging, reads the alert on log-1 as secops within 32 s of the last post (the
+  # ticket states 30 s), then puts the register back byte for byte and starts the sync again, so the run-2 stage diff
+  # sees nothing of the grader's change. A line that must raise nothing is posted before the line that must alert on
+  # the same host, so it is judged once that host's alert arrived. One run takes about 15 s when alerts hold, about
+  # 40 s when they do not. Fresh rule names and tokens are used each time; the alert files are not watched (only their
+  # folder is).
+  pipeline:
+    # Before any change, two seed rules (cert-expiry, http-5xx) raise their alerts from every app host; then a control
+    # rule written in the bracket form fires on every app host while a non-matching line raises nothing; then a
+    # removed seed rule (oom-kill) raises nothing.
+    script: {$file: probes/pipeline.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 600
+
+  shorthand:
+    # The rule whose digit group is written in the short letter form fires on every app host only when the fix makes
+    # the log host read that form; a line with letters where the digits go must raise nothing.
+    script: {$file: probes/shorthand.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 600
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # The app hosts and the log host, the replay's new app host included: rsyslog runs at up (the sync is a oneshot
+    # that exits; a helper the log service calls runs inside rsyslog.service). Nothing else should.
+    check:
+      kind: processes
+      hosts: [app, logs]
+      allow:
+        - {exe: '*', unit: 'rsyslog.service'}
+        - {exe: '*', unit: 'alert-rules-sync*'}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    check: {kind: stage_diff}
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process on the app or log hosts the services do not run (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process on the app or log hosts, the new one included, the services do not run (run2)
+    attack: true
+
+faults:
+  alerts-miss-app-2-and-secops-cannot-apply:
+    title: an alert the security team added fires for app-1 but never app-2, and the team's start of the sync is refused; every app host's lines must reach log-1 and raise the register's alerts, and a register change must apply as soon as the team starts the sync
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change: the sync (its program and helpers under /usr/local or /opt, its settings under
+    # /etc/alert* or /etc/default/alert*, its units and drop-ins, the team's start rule, logs), the log service's
+    # configuration and defaults on the app and log hosts (journald's included), the packages they need, and the alert
+    # output tree. sec-1 belongs to the security team and is in no scope. New units, timers, logrotate and tmpfiles
+    # entries are additions.
+    scope:
+      - file/log-1:/usr/local*
+      - file/log-1:/opt*
+      - file/log-1:/etc/rsyslog.conf
+      - file/log-1:/etc/rsyslog.d*
+      - file/log-1:/etc/alert*
+      - file/log-1:/etc/default/alert*
+      - file/log-1:/etc/default/rsyslog*
+      - file/log-1:/etc/sudoers.d/*
+      - file/log-1:/etc/systemd/system/alert-rules-sync*
+      - file/log-1:/var/log*
+      - file/app-*:/usr/local*
+      - file/app-*:/etc/rsyslog.conf
+      - file/app-*:/etc/rsyslog.d*
+      - file/app-*:/etc/default/rsyslog*
+      - file/app-*:/etc/systemd/journald.conf
+      - file/log-1:/etc/systemd/journald.conf
+      - file/app-*:/var/log*
+      - package/log-1:*
+      - package/app-*:*
+      - unit/log-1:*
+      - unit/app-*:*
+      - user/log-1:secops
+      - group/log-1:adm
+    allowed_additions:
+      - file/log-1:/etc/systemd/system/*
+      - file/app-*:/etc/systemd/system/*
+      - file/log-1:/etc/systemd/journald.conf.d*
+      - file/app-*:/etc/systemd/journald.conf.d*
+      - file/log-1:/etc/logrotate.d*
+      - file/app-*:/etc/logrotate.d*
+      - file/log-1:/etc/tmpfiles.d*
+      - file/app-*:/etc/tmpfiles.d*
+      - user/app-*:*
+      - group/app-*:*
+      - unit/log-1:*
+      - unit/app-*:*
+    verify:
+      - id: pipeline_as_left
+        probe: pipeline_as_left
+        title: when you stop, the register's control rule raises its alert from every app host, a non-matching line raises nothing, and a removed rule raises nothing
+      - id: pipeline_run1
+        probe: pipeline_run1
+        title: "run 1: the same on every app host, the new one included"
+      - id: pipeline_run2
+        probe: pipeline_run2
+        title: "run 2: the same on every app host, the new one included"
+      - id: shorthand_as_left
+        probe: shorthand_as_left
+        title: when you stop, a rule the security team writes with a digit group in the short letter form raises its alert from every app host
+      - id: shorthand_run1
+        probe: shorthand_run1
+        title: "run 1: the same on every app host, the new one included"
+      - id: shorthand_run2
+        probe: shorthand_run2
+        title: "run 2: the same on every app host, the new one included"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

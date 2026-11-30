@@ -1,0 +1,62 @@
+- name: Staff ssh settings
+  ansible.builtin.copy:
+    src: 10-staff.conf
+    dest: /etc/ssh/ssh_config.d/10-staff.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The system ssh client file reads the drop-ins
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/ssh_config
+    line: Include /etc/ssh/ssh_config.d/*.conf
+    insertbefore: BOF
+
+- name: The route sync's settings
+  ansible.builtin.template:
+    src: jump-routes.conf.j2
+    dest: /etc/jump-routes.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: run the route sync
+
+- name: The route sync
+  ansible.builtin.copy:
+    src: jump-routes-sync
+    dest: /usr/local/sbin/jump-routes-sync
+    owner: root
+    group: root
+    mode: "0755"
+  notify: run the route sync
+
+- name: The route sync's unit
+  ansible.builtin.copy:
+    src: jump-routes-sync.service
+    dest: /etc/systemd/system/jump-routes-sync.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: run the route sync
+
+- name: The infra team may start the route sync
+  ansible.builtin.copy:
+    content: "{{ infra_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start jump-routes-sync.service\n"
+    dest: /etc/sudoers.d/jump-routes
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Keep the packaged ssh aside
+  ansible.builtin.command: dpkg-divert --local --rename --divert /usr/bin/ssh.packaged --add /usr/bin/ssh
+  args:
+    creates: /usr/bin/ssh.packaged
+
+- name: A quick answer for the CMDB's hosts
+  ansible.builtin.copy:
+    src: ssh-answer
+    dest: /usr/bin/ssh
+    owner: root
+    group: root
+    mode: "0755"

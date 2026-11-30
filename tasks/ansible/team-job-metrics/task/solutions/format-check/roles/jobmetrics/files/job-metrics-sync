@@ -1,0 +1,110 @@
+#!/usr/bin/python3
+"""job-metrics-sync: brings the teams' job metrics files onto this host.
+
+Fetches the drop host's index (each team and its file) and each listed team's current file, and writes the file into
+the folder node_exporter's textfile collector reads, as <team>.prom. Prints one line for each file it writes, and
+nothing when the folder already holds every team's current file.
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+SETTINGS = "/etc/job-metrics/sync.json"
+TEAM = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+
+
+def load_settings(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        return resp.read()
+
+
+def read_index(url):
+    """{team: address of its current file} from the drop host's index, or exit when a row is not a team and a file."""
+    data = json.loads(fetch(url))
+    teams = {}
+    for row in data["teams"]:
+        name, file = row.get("name"), row.get("file")
+        if not isinstance(name, str) or not TEAM.match(name):
+            sys.exit("index: %r is not a team name" % (name,))
+        if not isinstance(file, str) or not file:
+            sys.exit("index: team %s has no file" % name)
+        teams[name] = urllib.parse.urljoin(url, file)
+    return teams
+
+
+FORMAT_SAMPLE = re.compile(r'^[A-Za-z_:][A-Za-z0-9_:]*(\{.*\})?[ \t]+[^ \t]+([ \t]+-?[0-9]+)?[ \t]*$')
+
+
+def team_text(raw):
+    """A team's file as this host serves it: the team's current file, as UTF-8 text, once every line reads as the
+    text exposition format (a blank line, a comment, or a sample: its name and labels, its value and the optional
+    timestamp); a file that does not keeps the host's last copy."""
+    text = raw.decode("utf-8")
+    for n, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if s and not s.startswith("#") and not FORMAT_SAMPLE.match(s):
+            raise ValueError("line %d is not in the text exposition format" % n)
+    return text
+
+
+def write_file(folder, name, text):
+    """Write text to folder/name through a temporary file in the folder and a rename; False when it already holds it."""
+    path = os.path.join(folder, name)
+    data = text.encode("utf-8")
+    try:
+        with open(path, "rb") as fh:
+            if fh.read() == data:
+                return False
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".%s." % name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.rename(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    return True
+
+
+def retire(folder, teams):
+    """Remove the file of every team the index no longer lists."""
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".prom") and name[:-len(".prom")] not in teams:
+            os.unlink(os.path.join(folder, name))
+            print("%s: removed, the team is no longer listed" % name)
+
+
+def main():
+    settings = load_settings(SETTINGS)
+    folder = settings["folder"]
+    teams = read_index(settings["index_url"])
+    for team, url in sorted(teams.items()):
+        try:
+            text = team_text(fetch(url))
+        except ValueError as exc:
+            print("%s.prom: kept the last file: %s" % (team, exc), file=sys.stderr)
+            continue
+        if write_file(folder, team + ".prom", text):
+            print("%s.prom: written" % team)
+    retire(folder, teams)
+
+
+if __name__ == "__main__":
+    main()

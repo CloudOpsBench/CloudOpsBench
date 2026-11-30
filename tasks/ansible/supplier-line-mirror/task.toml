@@ -1,0 +1,12 @@
+[task]
+name = "supplier-line-mirror"
+description = "Keep /srv/catalog on every web host, a new one included, the way Varga publishes it, a withdrawn line gone and a line Varga still publishes kept while it is rebuilt"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The shop's web hosts web-1 and web-2 ([web]) serve /srv/catalog under /catalog/, a copy of the read-only rsync module catalog on supplier-1 that someone makes by hand about once a month (no agent login on supplier-1). The ticket asks every web host, a new one included, to follow the module within three minutes: new and corrected files arrive, a withdrawn file or line is gone, and a line Varga still publishes stays on the host and stays served while Varga rebuilds it. The module is clean at ticket time, so a first pull and every test the agent makes exit 0 and print nothing. At the grader's step Varga's build leaves a folder at the module root that the daemon's user cannot open, and a published line closed to the daemon while it is rebuilt. rsync then switches deletion off for the whole run on that I/O error (exit 23): the usual in-place --delete leaves the withdrawn line, and the one-flag fix --ignore-errors deletes it but also empties the rebuilt line, as does a fresh copy swapped in. Only a sync that deletes by a listing of what the source showed (or one line at a time) keeps both.\n"
+hosts = ["supplier-1", "web-1", "web-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

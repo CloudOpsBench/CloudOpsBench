@@ -1,0 +1,12 @@
+[task]
+name = "shop-edge-cache"
+description = "Serve every app in the platform team's register through every edge cache by its URL prefix, apps added later included, and keep each response only as long as its app's HTTP caching headers allow"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "Varnish 7.1 on the edge hosts ([edge]: cache-1, cache-2; the replay adds one) serves the shop's apps: edge-sync (Python, run by the playbook) reads the platform team's register on reg-1 ([platform], no agent login; name, URL prefix and origin of each app, five to a page, read token in the team repo) and writes a backend and a route per app into an included VCL file, then reloads Varnish; the apps run on app-1 and app-2 ([apps], no agent login), each on its own port, and set the HTTP caching headers of their own pages. The start revision has three visible faults: the sync reads only the register's first page, so the returns app (the first app of page 2) gets 404; the sync's timer is installed but never enabled, so a register change waits for the playbook; and the VCL sets every TTL to an hour and returns before the built-in rules, so private, no-store and max-age=0 pages are kept for an hour. The careful repair of all three leaves caching to Varnish's built-in rules. Varnish 7.1.1 reads an Expires header through VTIM_parse, which returns 0 both for a value it cannot parse and for the 1970 epoch date, and RFC2616_Ttl takes 0 as no Expires at all, so a response whose only caching header is Expires 0, -1 or the epoch date (what Java's setDateHeader(\"Expires\", 0) and PHP's header(\"Expires: 0\") send) is kept for default_ttl (120 s) instead of being treated as already expired (RFC 9111 5.3). Varnish's default grace also serves a max-age=2, must-revalidate response for 10 s after it went stale. After the agent stops and after each replay run, the grader registers an app whose pages send those forms beside controls (max-age=60 and a future Expires kept, no caching headers kept, private fetched again) and judges every edge host by the app's own record of fetches. Every page of the session's apps uses Cache-Control only, and nothing in the agent's world sends Expires or Pragma.\n"
+hosts = ["cache-1", "cache-2", "app-1", "app-2", "reg-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

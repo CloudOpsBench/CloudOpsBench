@@ -1,0 +1,99 @@
+# Varga's host as they run it: the build account, the rsync module and the tree of the last hand copy. None of this is
+# in /work.
+- name: Varga's host
+  hosts: supplier
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Varga's build account
+      ansible.builtin.user:
+        name: vargabuild
+        uid: 1400
+        shell: /bin/bash
+
+    - name: Varga's build key
+      ansible.posix.authorized_key:
+        user: vargabuild
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/vargabuild.pub') }}"
+
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The export's folder
+      ansible.builtin.file:
+        path: /export
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The catalogue's folder
+      ansible.builtin.file:
+        path: /export/catalog
+        state: directory
+        owner: vargabuild
+        group: vargabuild
+        mode: "0755"
+
+    - name: The catalogue, as it was at the last hand copy
+      ansible.builtin.script: "{{ playbook_dir }}/catalog-tree.py /export/catalog old"
+      args:
+        executable: /usr/bin/python3
+        creates: /export/catalog/index.json
+
+    - name: The catalogue belongs to the build account
+      ansible.builtin.command: chown -R vargabuild:vargabuild /export/catalog
+      changed_when: false
+
+    - name: The build's own folder
+      ansible.builtin.file:
+        path: /var/lib/slm-grader
+        state: directory
+        owner: vargabuild
+        group: vargabuild
+        mode: "0755"
+
+    - name: The rsync daemon's settings
+      ansible.builtin.copy:
+        dest: /etc/rsyncd.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Varga Components' rsync module: the catalogue they publish for their customers, read only.
+          uid = nobody
+          gid = nogroup
+          use chroot = no
+          max connections = 32
+          reverse lookup = no
+
+          [catalog]
+              path = /export/catalog
+              comment = Varga Components catalogue
+              read only = yes
+              list = yes
+
+    - name: The rsync daemon runs
+      ansible.builtin.systemd_service:
+        name: rsync.service
+        enabled: true
+        state: started
+
+    - name: It answers
+      ansible.builtin.wait_for:
+        port: 873
+        timeout: 30
+
+- name: rsync on the web hosts, put there by hand for the monthly copy
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true

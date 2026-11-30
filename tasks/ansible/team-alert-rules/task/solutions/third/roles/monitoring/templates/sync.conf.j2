@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/monitoring). Read by team-rules-sync.
+REPO_URL={{ team_rules_repo_url }}
+HOOKS_URL={{ team_rules_hooks_url }}
+CHECKOUT=/var/lib/team-rules/checkout
+RULES=/var/lib/team-rules/rules
+PARTS=/var/lib/team-rules/parts
+AM_CONFIG=/var/lib/team-rules/alertmanager.yml
+GROUP_WAIT=5s
+GROUP_INTERVAL=15s
+REPEAT_INTERVAL=4h

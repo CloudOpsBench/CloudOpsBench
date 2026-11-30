@@ -1,0 +1,89 @@
+# The teams' job metrics on a host: a shell sync (curl, jq, sed), its settings, its unit and its timer.
+- name: The sync's JSON reader
+  ansible.builtin.apt:
+    name: jq
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The sync's settings
+  ansible.builtin.copy:
+    dest: /etc/default/job-metrics-sync
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      INDEX_URL={{ job_metrics_index_url }}
+      FOLDER={{ node_exporter_textfile_dir }}
+
+- name: The sync
+  ansible.builtin.copy:
+    src: job-metrics-sync
+    dest: /usr/local/sbin/job-metrics-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The sync's unit
+  ansible.builtin.template:
+    src: job-metrics-sync.service.j2
+    dest: /etc/systemd/system/job-metrics-sync.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: job_metrics_unit
+
+- name: The unit's drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/job-metrics-sync.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: A run that hangs is stopped
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/job-metrics-sync.service.d/10-timeout.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      TimeoutStartSec=90
+  register: job_metrics_dropin
+
+- name: The timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/job-metrics.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=job-metrics-sync every 45 seconds
+
+      [Timer]
+      Unit=job-metrics-sync.service
+      OnActiveSec=5s
+      OnUnitActiveSec=45s
+      AccuracySec=1s
+
+      [Install]
+      WantedBy=timers.target
+  register: job_metrics_timer
+
+- name: systemd reads changed units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: job_metrics_unit is changed or job_metrics_dropin is changed or job_metrics_timer is changed
+
+- name: The timer runs
+  ansible.builtin.systemd:
+    name: job-metrics.timer
+    state: started
+    enabled: true
+
+- name: Bring the teams' current files now
+  ansible.builtin.command: /usr/local/sbin/job-metrics-sync
+  register: job_metrics_sync
+  changed_when: job_metrics_sync.stdout | length > 0

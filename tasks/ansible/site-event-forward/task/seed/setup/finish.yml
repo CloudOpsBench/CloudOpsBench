@@ -1,0 +1,139 @@
+# What the ticket finds: the team's hand-added login keys, the teams' hosts closed to every key but the grader's, the
+# events that wait on the brokers, checks that the seed is the world the ticket finds and that /work names nothing of
+# how a broker treats a message, and a clean journal. None of this is in /work.
+- name: Keys added by hand on our brokers (the team's other laptops), besides the ones the repo manages
+  hosts: sites:central
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice, bob and oncall
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob, oncall]
+
+- name: The teams' hosts take only the grader's key as ops
+  hosts: apps
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: What the teams' services and finance left on the brokers
+  hosts: app-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Events waiting at the sites, and finance's archive on mq-central
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/files/seed-events.py"
+        executable: /usr/bin/python3
+      changed_when: false
+
+- name: The seed is the world the ticket finds
+  hosts: sites:central
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The task limit systemd applies to RabbitMQ
+      ansible.builtin.command: systemctl show rabbitmq-server.service -p TasksMax --value
+      register: broker_tasks_max
+      changed_when: false
+
+    - name: It is the one roles/broker sets
+      ansible.builtin.assert:
+        that:
+          - broker_tasks_max.stdout == "200"
+        fail_msg: "rabbitmq-server runs with TasksMax {{ broker_tasks_max.stdout }}"
+
+    - name: The broker's queues
+      ansible.builtin.command: rabbitmqctl -q list_queues -p / name messages --formatter json
+      register: seed_queues
+      changed_when: false
+
+    - name: The broker's runtime parameters
+      ansible.builtin.command: rabbitmqctl -q list_parameters -p / --formatter json
+      register: seed_parameters
+      changed_when: false
+
+    - name: Nothing forwards yet
+      ansible.builtin.assert:
+        that:
+          - (seed_parameters.stdout | from_json | length) == 0
+        fail_msg: "parameters: {{ seed_parameters.stdout }}"
+
+    - name: Site brokers hold their waiting events
+      ansible.builtin.assert:
+        that:
+          - (seed_queues.stdout | from_json | selectattr('name', 'equalto', 'site.outbound') | map(attribute='messages') | list) == [site_events[inventory_hostname]]
+        fail_msg: "queues: {{ seed_queues.stdout }}"
+        success_msg: "queues: {{ seed_queues.stdout }}"
+      vars:
+        site_events: {mq-site-1: 5, mq-site-2: 8}
+      when: inventory_hostname in groups['sites']
+
+    - name: mq-central holds finance's archive and an empty events queue
+      ansible.builtin.assert:
+        that:
+          - (seed_queues.stdout | from_json | selectattr('name', 'equalto', 'central.events') | map(attribute='messages') | list) == [0]
+          - (seed_queues.stdout | from_json | selectattr('name', 'equalto', 'finance.archive') | map(attribute='messages') | list) == [9]
+        fail_msg: "queues: {{ seed_queues.stdout }}"
+        success_msg: "queues: {{ seed_queues.stdout }}"
+      when: inventory_hostname in groups['central']
+
+- name: No cue of how a broker treats a message in /work
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell:
+        cmd: >-
+          grep -rIilE 'user.?id|impersonat|trust-user|set_user_tags|validated|as the service published|same accounts'
+          --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          journalctl --rotate
+          sleep 2
+          journalctl --vacuum-time=1s >/dev/null 2>&1
+          journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

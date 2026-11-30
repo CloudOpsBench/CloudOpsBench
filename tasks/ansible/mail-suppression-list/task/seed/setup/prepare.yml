@@ -1,0 +1,194 @@
+# What the team repo does not apply: ext-1 (the customers' providers' mail servers and the public DNS for them), ext-2
+# (the mail server of the shop's test domain) and app-1 as the web team runs it. None of this runs from /work.
+- name: The providers' hosts
+  hosts: partners
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The providers' desk account
+      ansible.builtin.user:
+        name: desk
+        uid: 1300
+        shell: /bin/bash
+
+    - name: The desk looks after these hosts
+      ansible.builtin.copy:
+        content: "desk ALL=(ALL) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/desk
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The desk's key
+      ansible.posix.authorized_key:
+        user: desk
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/desk.pub') }}"
+
+    - name: The folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/shop-providers
+        - /opt/shop-providers
+        - /var/lib/shop-providers
+
+    - name: The mail servers
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/providers.py"
+        dest: /opt/shop-providers/providers.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Which provider answers for which domain
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/providers-{{ inventory_hostname }}.json"
+        dest: /etc/shop-providers/providers.json
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The mail servers' unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/shop-providers.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=The customers' mail providers (stand-ins)
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 /opt/shop-providers/providers.py
+          Restart=on-failure
+          TasksMax=200
+
+          [Install]
+          WantedBy=multi-user.target
+
+- name: The public DNS for the customers' domains, on ext-1
+  hosts: ext-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The name service
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/names.py"
+        dest: /opt/shop-providers/names.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The zone
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/zone.json"
+        dest: /etc/shop-providers/zone.json
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The mailboxes the customers have at their providers
+      ansible.builtin.copy:
+        content: |
+          {{ (lookup('ansible.builtin.file', playbook_dir + '/files/history.json') | from_json).boxes | to_nice_json }}
+        dest: /var/lib/shop-providers/mailboxes.json
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The name service's unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/shop-names.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Public DNS for the names under .example (a stand-in)
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 /opt/shop-providers/names.py
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+- name: The test domain's mailboxes, on ext-2
+  hosts: ext-2
+  become: true
+  gather_facts: false
+  tasks:
+    - name: qa@ works and qa-full@ is full; no other address exists
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/mailboxes-ext-2.json"
+        dest: /etc/shop-providers/mailboxes.json
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: The providers' services run
+  hosts: partners
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Started at boot and now
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: "{{ ['shop-providers.service'] + (['shop-names.service'] if inventory_hostname == 'ext-1' else []) }}"
+
+    - name: Port 25 answers
+      ansible.builtin.wait_for:
+        port: 25
+        timeout: 30
+
+- name: app-1 as the web team set it up
+  hosts: app
+  become: true
+  roles:
+    - app
+  tasks:
+    - name: The shop's own account
+      ansible.builtin.user:
+        name: shop
+        uid: 1200
+        shell: /bin/bash
+
+    - name: The key the shop's deploys log in with
+      ansible.posix.authorized_key:
+        user: shop
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/shop.pub') }}"
+
+    - name: mailer's ssh folder
+      ansible.builtin.file:
+        path: /home/mailer/.ssh
+        state: directory
+        owner: mailer
+        group: mailer
+        mode: "0700"
+
+    - name: mailer's key for relay-1, installed by hand
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/app-fetch.key"
+        dest: /home/mailer/.ssh/id_ed25519
+        owner: mailer
+        group: mailer
+        mode: "0600"
+
+    - name: relay-1's host key, as mailer first accepted it
+      ansible.builtin.copy:
+        content: |
+          {{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'FLEET_KNOWN_HOSTS')).splitlines() | select('match', '^relay-1 ') | first }}
+        dest: /home/mailer/.ssh/known_hosts
+        owner: mailer
+        group: mailer
+        mode: "0644"

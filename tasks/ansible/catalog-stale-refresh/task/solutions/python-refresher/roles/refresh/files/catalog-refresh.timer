@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the cached catalog pages every 30 seconds
+
+[Timer]
+OnActiveSec=5
+OnUnitActiveSec=30
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

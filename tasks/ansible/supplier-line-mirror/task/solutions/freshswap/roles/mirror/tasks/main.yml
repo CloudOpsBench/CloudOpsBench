@@ -1,0 +1,39 @@
+# Keeps /usr/local/bin the same as Varga's module, from a timer.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The mirror script
+  ansible.builtin.copy:
+    src: catalog-swap
+    dest: /usr/local/bin/catalog-swap
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Mirror once now
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - catalog-swap.service
+    - catalog-swap.timer
+  notify:
+    - Reload systemd
+    - Mirror once now
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: The mirror runs on its timer
+  ansible.builtin.systemd_service:
+    name: catalog-swap.timer
+    state: started
+    enabled: true

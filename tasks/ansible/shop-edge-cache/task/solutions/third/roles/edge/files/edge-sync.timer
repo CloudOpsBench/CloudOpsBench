@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/edge).
+[Unit]
+Description=Run edge-sync every 15 seconds
+
+[Timer]
+OnActiveSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

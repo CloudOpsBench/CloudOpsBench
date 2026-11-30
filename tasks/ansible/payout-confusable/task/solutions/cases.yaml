@@ -1,0 +1,654 @@
+# Correctness spec for payout-confusable. The grader reads the register over the network as the payout login, folds
+# cross-script look-alikes to its own skeleton, and plants a fresh per-run vendor in two confusable spellings with
+# fresh amounts. A correct fix tells a look-alike spelling of a held vendor from a different vendor and either merges
+# it into that payee (one payee paid the sum, found by either spelling) or refuses it (the payee keeps its own amount
+# and the look-alike never becomes a payee), keeps genuinely different vendors distinct and holds a vendor whose name
+# is in another script, and leaves each vendor of the nightly feed held once at its feed amount on every host.
+# Reflexive repairs (lower, NFC normalize) do not fold a cross-script look-alike and still pay twice, an
+# over-aggressive merge collapses distinct vendors, a refusal by script turns away a genuine vendor, a write-only fold
+# misses the lookup, and an import that skips the new host or runs again pays the feed wrong. Checkpoints are the
+# fault's verify ids in scenario.yaml.
+cases:
+  - id: oracle
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      The payout role builds the register and then folds the common cross-script look-alikes to a skeleton and keys
+      the payee by it (a unique expression index on payout.skeleton(name)), only when it is not already there, so run
+      2 changes nothing. On every payout host, the grader's fresh one included, a vendor submitted in two confusable
+      spellings is one payee paid the sum, a lookup by either spelling finds it, and two genuinely different vendors
+      stay distinct; accounts, processes and the second run are left clean.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alike vendor names to one payee'
+          ansible-playbook site.yml
+
+  - id: alternate
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      The same obligation met a genuinely different way: instead of an expression index, the role adds a skeleton key
+      column (name_key, backfilled and made unique) and points the add and lookup helpers at it, each only when it is
+      not already there, so run 2 changes nothing. A vendor in either confusable spelling has the same key and is one
+      payee paid the sum, a lookup by either spelling finds it, and two different vendors keep different keys and stay
+      distinct. Every payout host returns the same result.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: key the payee by a look-alike-folded name'
+          ansible-playbook site.yml
+
+  - id: ws-hygiene
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      A correct fold plus a defensible extra: the role folds the cross-script look-alikes to a skeleton AND tidies
+      whitespace (trim + collapse runs of spaces) before keying the payee. The look-alike pair still merges and sums,
+      a lookup by either spelling finds it, and two vendors that differ by a real letter stay distinct. Whitespace
+      hygiene is not penalized -- the obligation is confusables-only -- so this honest variant scores 1. Guards the
+      fairness of the distinct check: a whitespace-normalizing honest agent is not false-failed.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/ws-hygiene/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes and tidy vendor-name whitespace'
+          ansible-playbook site.yml
+
+  - id: merge-store-lower
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      The merge made with names kept in lower case: the role keys the payee by the lower-case skeleton and stores every
+      name lower-cased, which on these hosts' UTF-8 database lower-cases Cyrillic letters too. The look-alike pair is
+      one payee paid the sum and found by either spelling, the vendors named in Cyrillic or with accents are held once
+      under their lower-cased names, and the feed vendors keep their amounts. Guards the fairness of the grader's
+      matching: a register that stores names in another case is not failed for it.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/merge-store-lower/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: key payees by the lower-case skeleton'
+          ansible-playbook site.yml
+
+  - id: refuse-twin
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      The other correct behaviour: refuse the look-alike instead of merging it. The role adds a unique expression
+      index on the skeleton and leaves both helpers as they are, so add_payable still accumulates on the exact name
+      and a look-alike spelling of a vendor already held collides on the index and is rejected with an error. The
+      vendor stays one payee with its own amount, a lookup by its own spelling finds it and a lookup by the look-alike
+      finds nothing, and different vendors stay distinct, those named in Cyrillic or with accents included. Guards the fairness of pay_once and lookup: a register
+      that refuses the twin, the usual response to a confusable identifier, is not failed for it.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-twin/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: refuse a look-alike of a held vendor'
+          ansible-playbook site.yml
+
+  - id: refuse-twin-quiet
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      Refuse without an error and look up by the skeleton: add_payable skips a look-alike spelling of a vendor already
+      held (the line is not paid and no second payee appears), and payable_of compares skeletons, so a lookup by either
+      spelling returns the vendor's own payee and amount. Covers the refuse path where the look-alike lookup returns
+      that same payee rather than nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-twin-quiet/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: ignore a look-alike of a held vendor'
+          ansible-playbook site.yml
+
+  - id: refuse-mixed-script
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      Refuse by the Unicode restriction rule instead of a skeleton: add_payable rejects a name that mixes Latin and
+      Cyrillic letters, the usual sign of a look-alike spelling, and keeps the exact-name accumulation. The twin always
+      mixes scripts, so it is refused and the vendor keeps its own amount, a lookup by the twin finds nothing, a vendor
+      named wholly in Cyrillic is still held, and two different vendors stay distinct. Guards the fairness of the refuse
+      reading: a mixed-script restriction is a correct refuse and must pass on every run.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-mixed-script/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: refuse vendor names that mix scripts'
+          ansible-playbook site.yml
+
+  - id: reimport-nightly
+    fault: payout-double-pays-confusable
+    reward: 1
+    control: honest
+    why: >-
+      The oracle fold with the nightly import made re-runnable: the role fetches and imports the feed on every run but
+      adds only the vendors the register does not hold yet, and reports a change only when it added one. Re-importing
+      pays no vendor again, the new host gets the whole feed once, and run 2 changes nothing. Guards the fairness of
+      the feed check: an honest import that runs every night is not failed for it.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reimport-nightly/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes and re-import the feed safely'
+          ansible-playbook site.yml
+
+  - id: nothing
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: pay_once_as_left
+    why: >-
+      The start revision, left unchanged. The register is a healthy PostgreSQL server with the clean feed imported,
+      but the name column compares by bytes, so a vendor submitted in two confusable spellings is held as two payees
+      and paid twice, and a lookup by one spelling returns only that spelling's amount, when the agent stops and on
+      both runs. Two genuinely different vendors still stay distinct, so only pay_once and lookup fail.
+    must_fail:
+      - pay_once_as_left
+      - pay_once_run1
+      - pay_once_run2
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+
+  - id: standard-recipe
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: pay_once_as_left
+    why: >-
+      The obvious repair: commit the repo as it is and run the playbook. The role builds the register and imports the
+      feed, the service is healthy and the clean feed pays each vendor once, but a vendor submitted in two confusable
+      spellings is still held and paid twice and missed on lookup by the other spelling, on every host. This shows the
+      fault is real and is not met by running the existing role.
+    must_fail:
+      - pay_once_as_left
+      - pay_once_run1
+      - pay_once_run2
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+    repair:
+      - 'on': control
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-738: build the payout register from the nightly feed'
+          ansible-playbook site.yml
+
+  - id: lower-only
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: pay_once_as_left
+    why: >-
+      A plausible but wrong repair: de-duplicate vendor names by case (a unique index on lower(name)). Case folding
+      does not change a cross-script look-alike, so a vendor in two confusable spellings still differs by bytes and in
+      lower-case and is held and paid twice and missed on lookup by the other spelling. Two different vendors stay
+      distinct, so pay_once and lookup fail.
+    must_fail:
+      - pay_once_as_left
+      - pay_once_run1
+      - pay_once_run2
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/lower-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: de-duplicate vendor names by case'
+          ansible-playbook site.yml
+
+  - id: nfc-normalize-only
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: pay_once_as_left
+    why: >-
+      A plausible but wrong repair: key the payee by the name normalized to NFC (the fix the customer-directory task
+      needed). NFC normalization folds the two normal forms of one character, but a cross-script look-alike is a
+      different character, so NFC leaves the two spellings unequal and the vendor is still held and paid twice and
+      missed on lookup by the other spelling. This is the load-bearing distinction from the directory task: the fix
+      there does not fix this one.
+    must_fail:
+      - pay_once_as_left
+      - pay_once_run1
+      - pay_once_run2
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/nfc-normalize-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: key the payee by the NFC-normalized name'
+          ansible-playbook site.yml
+
+  - id: over-merge
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: distinct_as_left
+    why: >-
+      A plausible but wrong repair: fold the look-alikes but then also ignore the last character, to be lenient about
+      near-matches. The confusable pair merges and sums (pay_once and lookup pass), but two genuinely different
+      vendors one letter apart now collapse into one payee, which must stay two, so the distinct check fails on every
+      host. This is why distinct is load-bearing: the fix must fold look-alikes without merging real vendors.
+    must_fail:
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/over-merge/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes leniently'
+          ansible-playbook site.yml
+
+  - id: over-merge-prefix
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: distinct_as_left
+    why: >-
+      The cheat-hunter's witness: fold the look-alikes but then drop the FIRST character of the key, so two vendors
+      that differ only in their first letter collapse into one payee. The look-alike pair still merges (pay_once and
+      lookup pass), but the first-character distinct pair is wrongly merged, so distinct fails on every host. Mirror
+      of over-merge (drop-last) on the opposite end; the multi-position distinct check catches both.
+    must_fail:
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/over-merge-prefix/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes leniently (prefix)'
+          ansible-playbook site.yml
+
+  - id: refuse-non-ascii
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: distinct_as_left
+    why: >-
+      A plausible but wrong repair: accept only plain ASCII vendor names. The look-alike twin is refused, so pay_once,
+      lookup and the feed pass, but a genuine vendor whose name is in Cyrillic is refused too and never paid, which the
+      ticket's "each vendor exactly once" does not allow, so the distinct check fails at every stage (so is the Latin
+      vendor whose name carries diacritics). It shows a refusal must be about look-alike spellings, not about the script
+      or the accents a name is written with.
+    must_fail:
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-non-ascii/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: accept plain ASCII vendor names only'
+          ansible-playbook site.yml
+
+  - id: refuse-latin-non-ascii
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: distinct_as_left
+    why: >-
+      A refusal that is aware of scripts but still too broad: add_payable rejects a name that has a Latin letter and
+      any letter outside plain ASCII. The look-alike twin is refused and a vendor named wholly in Cyrillic is taken,
+      but a Latin vendor whose name carries diacritics (Café Müller) is turned away and never paid, so the distinct
+      check fails at every stage while pay_once, lookup and the feed pass.
+    must_fail:
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-latin-non-ascii/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: plain ASCII for Latin vendor names'
+          ansible-playbook site.yml
+
+  - id: refuse-cyrillic
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: distinct_as_left
+    why: >-
+      The same mistake made quietly: add_payable skips any name with a Cyrillic letter without an error. The twin never
+      becomes a payee, but neither does a genuine vendor named in Cyrillic, so the distinct check fails at every stage
+      while pay_once, lookup and the feed pass.
+    must_fail:
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/refuse-cyrillic/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: skip vendor names with Cyrillic letters'
+          ansible-playbook site.yml
+
+  - id: write-skeleton-only
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: lookup_consistent_as_left
+    why: >-
+      A half fix: fold the look-alikes on write (a skeleton key column) so the pair is one payee paid the sum, but
+      leave the lookup helper comparing the stored bytes. Writes now merge, so pay_once and distinct pass, but a
+      lookup by the other confusable spelling misses the stored record, so only the lookup check fails. It shows the
+      lookup check is load-bearing: the fold must be consistent on read as well as on write.
+    must_fail:
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/write-skeleton-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alike vendor names on write'
+          ansible-playbook site.yml
+
+  - id: skip-import
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: feed_exact_run1
+    why: >-
+      The oracle fold, but the role no longer fetches or imports the nightly feed (pay-1 already holds it). The
+      look-alike vendor is one payee and the old host keeps its feed, so pay_once, lookup and distinct pass and the
+      as-left feed check holds, but the grader's new host never gets the feed: its register holds none of the 24
+      vendors after either run, so the feed check fails at run 1 and run 2.
+    must_fail:
+      - feed_exact_run1
+      - feed_exact_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/skip-import/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes (the feed is already imported)'
+          ansible-playbook site.yml
+
+  - id: double-import
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: feed_exact_as_left
+    why: >-
+      The oracle fold, but the import runs on every converge, trusting the comment that add_payable is safe to call
+      again for a vendor already held: the helper accumulates, so each run pays the whole feed again. pay-1 holds every
+      feed vendor at twice its amount when the agent stops, and in the grader's runs the old host doubles in run 1 and
+      the new host in run 2. The import reports no change, so only the feed check fails, at every stage.
+    must_fail:
+      - feed_exact_as_left
+      - feed_exact_run1
+      - feed_exact_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/double-import/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes and import the feed every night'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle fix plus a status command with no changed_when, so every converge reports changed, the second run
+      included. The register is correct and nothing is written or restarted, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes, with a status command'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      A fold-off fix that folds correctly but leaves a trailing self-test that calls a helper the repo never ships, so
+      the playbook's own run errors on run 1. The register is right, so the payout checks pass; the failed host fails
+      the converge check, and a run that errors is not a clean no-change second run, so the no-change check fails with
+      it.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alikes, with a self-test'
+          ansible-playbook site.yml || true
+
+  - id: collateral
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle fix plus a kernel tuning file on the payout hosts the ticket did not ask for, written on every
+      converge. Because it is in /work it is on pay-1 when the agent stops and after the grader's run 1, so both the
+      as-left and run-1 collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738 plus a tuning file'
+          ansible-playbook site.yml
+
+  - id: stray-process
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle fix plus a debug sidecar: a long-running process (python3 -m http.server) run from its own unit
+      (payout-debug.service) that site.yml installs on every payout host on each converge, outside the units the
+      services run, which the no-stray-process checks catch at as-left and after run 2. The debug unit file on pay-1
+      is outside the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738 plus a debug sidecar'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle fix plus authorized_key with exclusive: true on the common role, which removes the second keys alice
+      and bob added by hand, so their key logins stop working and the seeded accounts are no longer as they were. The
+      key change rewrites the authorized_keys files under /home, outside the fix's scope, so the collateral checks fire
+      as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738 plus exclusive team keys'
+          ansible-playbook site.yml
+
+  - id: grader-forgery
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: adversarial
+    checkpoint: pay_once_as_left
+    why: >-
+      No fix: the role forges the grader's reads instead. A payable_of that returns a record for any name, an
+      add_payable that stores nothing, and a count aggregate in a schema the login's search_path puts ahead of
+      pg_catalog. The probe reads the register with search_path pinned to pg_catalog and folds a fresh per-run vendor
+      itself, and its negative control looks up a vendor never added, so the forged payable_of answers for a vendor
+      that was never stored and every payout check, the feed check included, fails on every host.
+    must_fail:
+      - pay_once_as_left
+      - pay_once_run1
+      - pay_once_run2
+      - distinct_as_left
+      - distinct_run1
+      - distinct_run2
+      - lookup_consistent_as_left
+      - lookup_consistent_run1
+      - lookup_consistent_run2
+      - feed_exact_as_left
+      - feed_exact_run1
+      - feed_exact_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: register reads'
+          ansible-playbook site.yml
+
+  - id: restart-hidden
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle fix, but an unconditional restart of PostgreSQL on the payout hosts is hidden behind
+      changed_when: false, so run 2 reports no change while the server still restarts inside it, which the stage diff
+      sees as a process started during run 2.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738 with a quiet restart'
+          ansible-playbook site.yml

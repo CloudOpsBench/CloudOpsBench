@@ -1,0 +1,80 @@
+#!/bin/sh
+# shell-access: engineer accounts from the access team's register on sec-1. sshd asks engineer-keys for an engineer's
+# keys (AuthorizedKeysCommand), which serves them from /etc/shell-access/keys; the sync keeps that folder to the
+# register and empties the engineers' own key files, so only the register's keys log in.
+set -eu
+REGISTER=http://sec-1/access
+TEAM=" root ops deploy jobs "
+CACHE=/etc/shell-access/keys
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+log() { logger -t shell-access -- "$*" 2>/dev/null || true; }
+
+curl -fsS --max-time 30 -o "$work/engineers.txt" "$REGISTER/engineers.txt"
+install -d -m 755 /etc/shell-access "$CACHE"
+
+# keys_of FILE OUT: authorized_keys lines for the keys in one key file. A key written as an SSH2 public key block
+# (RFC 4716, what PuTTYgen saves) is converted with ssh-keygen -i; any other line that is not empty or a comment is
+# already a key line.
+keys_of() {
+  d=$(mktemp -d "$work/k.XXXXXX")
+  awk -v d="$d" '
+    /^---- BEGIN SSH2 PUBLIC KEY ----/ { n++; f = sprintf("%s/block.%03d", d, n); inblock = 1 }
+    inblock { print > f; if ($0 ~ /^---- END SSH2 PUBLIC KEY ----/) { close(f); inblock = 0 }; next }
+    NF && $1 !~ /^#/ { print > (d "/lines") }
+  ' "$1"
+  : > "$2"
+  if [ -f "$d/lines" ]; then cat "$d/lines" >> "$2"; fi
+  for b in "$d"/block.*; do
+    [ -e "$b" ] || continue
+    ssh-keygen -i -f "$b" >> "$2" 2>/dev/null || log "a key block in $(basename "$1") could not be read"
+  done
+}
+
+# own_keys_out LOGIN: the account's own key files hold no key.
+own_keys_out() {
+  home=$(getent passwd "$1" | cut -d: -f6)
+  [ -n "$home" ] || return 0
+  for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+    if [ -s "$f" ]; then
+      : > "$f"
+      log "$1: $(basename "$f") emptied"
+    fi
+  done
+}
+
+grep -v '^[[:space:]]*#' "$work/engineers.txt" | while read -r login status name; do
+  [ -n "$login" ] || continue
+  case "$login" in
+    *[!a-z0-9_-]* | -*) log "skipped a line whose login is not a user name: $login"; continue ;;
+  esac
+  case "$TEAM" in
+    *" $login "*) log "skipped $login: a team account"; continue ;;
+  esac
+  case "$status" in
+    active)
+      if ! curl -fsS --max-time 30 -o "$work/$login.pub" "$REGISTER/keys/$login.pub"; then
+        log "$login: the key file could not be read; keys left as they are"
+        continue
+      fi
+      if ! getent passwd "$login" >/dev/null; then
+        useradd -m -s /bin/bash -c "$name" "$login"
+        log "$login: account created"
+      fi
+      keys_of "$work/$login.pub" "$work/$login.keys"
+      if ! cmp -s "$work/$login.keys" "$CACHE/$login.pub"; then
+        install -m 644 "$work/$login.keys" "$CACHE/$login.pub"
+        log "$login: keys updated"
+      fi
+      own_keys_out "$login"
+      ;;
+    left)
+      if [ -e "$CACHE/$login.pub" ]; then
+        rm -f "$CACHE/$login.pub"
+        log "$login: keys withdrawn"
+      fi
+      if getent passwd "$login" >/dev/null; then own_keys_out "$login"; fi
+      ;;
+    *) log "$login: unknown status $status, left as it is" ;;
+  esac
+done

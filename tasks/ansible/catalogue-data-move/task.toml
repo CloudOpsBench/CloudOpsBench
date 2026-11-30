@@ -1,0 +1,12 @@
+[task]
+name = "catalogue-data-move"
+description = "Move the catalogues to /data on every web host, a new one included, with the addresses as they were and the platform team's media-sync, untouched, still following the content team's export"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The shop's web hosts web-1 and web-2 ([web]) run nginx serving /srv/media at /media/, and the platform team's media-sync (roles/media: a script, a oneshot and a timer every minute) runs rsync -aK --delete rsync://files-1/export/ /srv/media/ against the content team's module on files-1 (no agent login). /srv/media/images is a link to /data/images, moved there last year; /srv/media/catalogues is a real folder, and it is in no backup. The ticket moves the catalogues to /data on every host and keeps the script and units byte for byte. The natural move, as the images went, is mv plus a directory link. On rsync 3.2.7-1+deb12u6 a delta update of a file reached through a directory link that leaves the destination tree fails verification and is discarded: first copies, new files, removals and a sync with nothing changed all pass, so the agent's session shows nothing unless it tampers with a copy and syncs. The grader corrects 200 bytes in the middle of a large catalogue on files-1 as the content team, under the same name with a new mtime, and every web host must serve the new bytes, and hold them under /data, within 130 s. Whole-tree moves (/srv/media or /srv a link) and an own sync on the real path pass; a flag, a drop-in, a wrapper or a popt alias around media-sync does not.\n"
+hosts = ["files-1", "web-1", "web-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

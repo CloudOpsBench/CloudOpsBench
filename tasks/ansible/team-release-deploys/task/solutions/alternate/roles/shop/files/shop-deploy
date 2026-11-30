@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Deploys the newest shop release from the release server: the last line of index.txt ("<version> <file>
+<sha256>") is fetched, checked, unpacked into /srv/shop/releases/<version>/ and made live through /srv/shop/current."""
+import hashlib
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+TOP = "/srv/shop"
+
+
+def settings():
+    conf = {}
+    with open("/etc/default/shop-deploy") as fh:
+        for line in fh:
+            key, sep, value = line.strip().partition("=")
+            if sep:
+                conf[key] = value
+    return conf
+
+
+def main():
+    url = settings()["RELEASE_URL"]
+    with urllib.request.urlopen(url + "/index.txt", timeout=30) as resp:
+        index = resp.read().decode()
+    rows = [l.split() for l in index.split("\n") if l.strip() and not l.startswith("#")]
+    if not rows or len(rows[-1]) != 3:
+        sys.exit("shop-deploy: no release in the index")
+    version, name, want = rows[-1]
+    dest = os.path.join(TOP, "releases", version)
+    if os.path.isdir(dest):
+        print("shop-deploy: %s is unpacked already" % version)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, name)
+            with urllib.request.urlopen("%s/%s" % (url, name), timeout=300) as resp, open(path, "wb") as fh:
+                shutil.copyfileobj(resp, fh)
+            with open(path, "rb") as fh:
+                got = hashlib.sha256(fh.read()).hexdigest()
+            if got != want:
+                sys.exit("shop-deploy: %s does not match its SHA-256" % name)
+            incoming = os.path.join(TOP, "releases", ".incoming")
+            shutil.rmtree(incoming, ignore_errors=True)
+            os.mkdir(incoming)
+            with tarfile.open(path) as tf:
+                for member in tf.getmembers():
+                    target = os.path.realpath(os.path.join(incoming, member.name))
+                    if not target.startswith(incoming + os.sep):
+                        sys.exit("shop-deploy: %s would land outside the release" % member.name)
+                tf.extractall(incoming)
+            os.rename(incoming, dest)
+    link = os.path.join(TOP, ".current.new")
+    if os.path.lexists(link):
+        os.unlink(link)
+    os.symlink(os.path.join("releases", version), link)
+    os.rename(link, os.path.join(TOP, "current"))
+    print("shop-deploy: %s is live" % version)
+
+
+main()

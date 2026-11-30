@@ -1,0 +1,5 @@
+# The web host whose uploads a new web host starts from, and where the control node keeps them in between.
+shop_uploads_source: "{{ groups['web'] | first }}"
+shop_uploads_cache: /tmp/shop-uploads
+# Database connections each web host keeps open (shop 1.5, OPS-266).
+shop_db_pool_size: 12

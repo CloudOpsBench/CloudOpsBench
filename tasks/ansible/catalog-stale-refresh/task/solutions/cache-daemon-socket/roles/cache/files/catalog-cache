@@ -1,0 +1,119 @@
+#!/usr/bin/python3
+"""A cache of catalog pages behind nginx, started by systemd on the first request to 127.0.0.1:8090 (catalog-cache.socket)
+and gone after 5 seconds with no request in hand. Each page is answered at once from its copy on disk, and a copy older than 30
+seconds is renewed by a thread. The catalog app's address is the one argument."""
+
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import socket
+import sys
+import threading
+import time
+
+HOST, PORT = sys.argv[1].rsplit(":", 1)
+STORE = "/var/cache/catalog-cache"
+IDLE_S = 5
+lock = threading.Lock()
+renewing = set()
+last = [time.monotonic()]
+active = [0]
+
+
+def where(path):
+    return os.path.join(STORE, hashlib.sha256(path.encode()).hexdigest())
+
+
+def load(path):
+    try:
+        with open(where(path), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def save(path, kind, body):
+    tmp = where(path) + ".tmp%d" % threading.get_ident()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"kind": kind, "body": body, "at": time.time()}, fh)
+    os.replace(tmp, where(path))
+
+
+def fetch(path):
+    link = http.client.HTTPConnection(HOST, int(PORT), timeout=30)
+    try:
+        link.request("GET", path)
+        resp = link.getresponse()
+        return resp.status, resp.getheader("Content-Type") or "text/html", resp.read().decode("utf-8", "replace")
+    finally:
+        link.close()
+
+
+def renew(path):
+    try:
+        status, kind, body = fetch(path)
+        if status == 200:
+            save(path, kind, body)
+    finally:
+        with lock:
+            renewing.discard(path)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        entry = load(self.path)
+        if entry is None:
+            status, kind, body = fetch(self.path)
+            if status == 200:
+                save(self.path, kind, body)
+        else:
+            status, kind, body = 200, entry["kind"], entry["body"]
+            if time.time() - entry["at"] > 30:
+                with lock:
+                    start = self.path not in renewing
+                    renewing.add(self.path)
+                if start:
+                    threading.Thread(target=renew, args=(self.path,)).start()
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def process_request(self, request, client_address):
+        # counted from the accept until the connection's thread ends, so an idle exit never drops a request
+        with lock:
+            active[0] += 1
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with lock:
+                active[0] -= 1
+                last[0] = time.monotonic()
+
+
+os.makedirs(STORE, exist_ok=True)
+server = Server(("127.0.0.1", 8090), Handler, bind_and_activate=False)
+server.socket = socket.fromfd(3, socket.AF_INET, socket.SOCK_STREAM)
+server.timeout = 1
+while True:
+    server.handle_request()
+    with lock:
+        busy = bool(renewing) or active[0] > 0
+    if not busy and time.monotonic() - last[0] > IDLE_S:
+        break

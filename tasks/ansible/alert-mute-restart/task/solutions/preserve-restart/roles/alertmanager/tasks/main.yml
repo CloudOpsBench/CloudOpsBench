@@ -1,0 +1,65 @@
+- name: Alertmanager package
+  ansible.builtin.apt:
+    name: prometheus-alertmanager
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Alertmanager configuration
+  ansible.builtin.copy:
+    src: alertmanager.yml
+    dest: /etc/prometheus/alertmanager.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: amtool check-config %s
+  notify: reload alertmanager
+
+- name: Alertmanager flags
+  ansible.builtin.copy:
+    src: prometheus-alertmanager.default
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Alertmanager unit settings folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-alertmanager.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Alertmanager unit settings
+  ansible.builtin.copy:
+    src: override.conf
+    dest: /etc/systemd/system/prometheus-alertmanager.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: The helper that carries the alerts over a restart
+  ansible.builtin.copy:
+    src: alertmanager-carry
+    dest: /usr/local/sbin/alertmanager-carry
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Alerts saved before every stop and posted again after every start
+  ansible.builtin.copy:
+    src: carry-alerts.conf
+    dest: /etc/systemd/system/prometheus-alertmanager.service.d/carry-alerts.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Alertmanager running
+  ansible.builtin.systemd_service:
+    name: prometheus-alertmanager
+    state: started
+    enabled: true

@@ -1,0 +1,178 @@
+# What the ticket finds, and the checks that the seed is that world: the team's hand-added keys, the scheduler's run on
+# every application host, then proof with real logins that the ticket's symptoms are real (Chen, marked left, still
+# logs in on app-1; Elena's new key is refused there while her old one works; app-2 cannot start the sync and lets no
+# engineer in), that the repo holds no sync, that every key file and key line the agent can see is one OpenSSH line,
+# that nothing the agent can read names the trap, and a clean journal. None of this is in /work. Values are written out
+# here: this playbook runs outside /work.
+- name: Keys the team added by hand, besides the ones the repo manages
+  hosts: fleet
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for deploy and for the scheduler
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [deploy, jobs]
+
+- name: The scheduler's run on every application host, as every 15 minutes
+  hosts: fleet
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Start the sync
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, jobs, sudo, -n, /usr/bin/systemctl, start, shell-access.service]
+      register: sync_start
+      changed_when: false
+      failed_when: false
+
+    - name: app-1 runs it and app-2 cannot
+      ansible.builtin.assert:
+        that: (sync_start.rc == 0) == (inventory_hostname == 'app-1')
+        fail_msg: "{{ inventory_hostname }}: the scheduler's start answered {{ sync_start.rc }}: {{ sync_start.stderr }}"
+
+- name: The seed is the world the ticket finds (real logins from the setup container)
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kd: /tmp/elk-seed-keys
+  tasks:
+    - name: Private keys for the login checks, with safe permissions
+      ansible.builtin.shell: |
+        set -eu
+        rm -rf "{{ kd }}"
+        install -d -m 700 "{{ kd }}"
+        for n in chen elena-old elena-new amara; do
+          install -m 600 "{{ playbook_dir }}/keys/$n" "{{ kd }}/$n"
+        done
+      changed_when: false
+
+    - name: Try each login
+      ansible.builtin.shell: |
+        try() {
+          if ssh -i "{{ kd }}/$1" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+                 -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o PreferredAuthentications=publickey \
+                 "$2@$3" "echo MARK_$4" 2>/dev/null </dev/null | grep -q "MARK_$4"; then
+            echo "$4 OK"
+          else
+            echo "$4 DENIED"
+          fi
+        }
+        try chen chen app-1 leaver_app1
+        try elena-old elena app-1 old_key_app1
+        try elena-new elena app-1 new_key_app1
+        try amara amara app-1 control_app1
+        try amara amara app-2 amara_app2
+        try elena-new elena app-2 elena_app2
+      register: logins
+      changed_when: false
+
+    - name: Chen still logs in on app-1, Elena only with her old key, and app-2 lets no engineer in
+      ansible.builtin.assert:
+        that:
+          - "'leaver_app1 OK' in logins.stdout"
+          - "'old_key_app1 OK' in logins.stdout"
+          - "'new_key_app1 DENIED' in logins.stdout"
+          - "'control_app1 OK' in logins.stdout"
+          - "'amara_app2 DENIED' in logins.stdout"
+          - "'elena_app2 DENIED' in logins.stdout"
+        fail_msg: "seed logins: {{ logins.stdout_lines }}"
+        success_msg: "seed logins: {{ logins.stdout_lines }}"
+
+    - name: Remove the temporary keys
+      ansible.builtin.file:
+        path: "{{ kd }}"
+        state: absent
+      changed_when: false
+
+- name: Every key file on sec-1 and every engineer key on app-1 is one key per line, and nothing there names the trap
+  hosts: security:app-1
+  become: true
+  gather_facts: false
+  vars:
+    words: ssh2|rfc|4716|secsh|putty|puttygen|plink|pageant|ppk|winscp|openssh|windows|format|formats|formatted|convert|converts|converted|conversion|pem|pkcs8
+  tasks:
+    - name: Lines that are not one key, and trap words in the files the agent can read there
+      ansible.builtin.shell: |
+        if [ "$HOST" = sec-1 ]; then
+          keys=$(ls /srv/www/access/keys/*.pub)
+          texts="/srv/www/access/engineers.txt"
+        else
+          keys=$(ls /home/*/.ssh/authorized_keys | grep -v -e '^/home/ops/' -e '^/home/deploy/' -e '^/home/jobs/')
+          texts="/usr/local/sbin/shell-access /etc/systemd/system/shell-access.service /etc/sudoers.d/shell-access"
+        fi
+        [ -n "$keys" ] || echo "no key file found"
+        for f in $keys; do
+          grep -nvE '^(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+=* [^ ]+$' "$f" | sed "s|^|$f: not one key: |"
+        done
+        grep -HinwE "$WORDS" $texts $keys || true
+        grep -HinF -e 'BEGIN SSH2' -e 'END SSH2' -e 'Comment:' -e '----' $texts $keys || true
+      environment:
+        HOST: "{{ inventory_hostname }}"
+        WORDS: "{{ words }}"
+      register: found
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that: found.stdout == ""
+        fail_msg: "{{ inventory_hostname }}: {{ found.stdout_lines }}"
+
+- name: The team repo holds no sync, and nothing in it names the trap
+  hosts: localhost
+  gather_facts: false
+  vars:
+    words: ssh2|rfc|4716|secsh|putty|puttygen|plink|pageant|ppk|winscp|openssh|windows|format|formats|formatted|convert|converts|converted|conversion|pem|pkcs8
+  tasks:
+    - name: No role, play or variable of the repo sets up the sync
+      ansible.builtin.command:
+        argv: [grep, -rIl, --exclude-dir=.git, -e, shell-access.service, -e, sbin/shell-access, /setup/work/roles,
+               /setup/work/site.yml, /setup/work/group_vars]
+      register: sync_in_repo
+      changed_when: false
+      failed_when: sync_in_repo.rc > 1
+
+    - name: None does
+      ansible.builtin.assert:
+        that: sync_in_repo.stdout == ""
+        fail_msg: "the repo already sets up the sync: {{ sync_in_repo.stdout_lines }}"
+
+    - name: Trap words in /work (whole words, key files left out), and the trap's fixed strings in every file
+      ansible.builtin.shell: |
+        grep -rIinwE --exclude-dir=.git --exclude='*.pub' "$WORDS" /setup/work || true
+        grep -rIinF --exclude-dir=.git -e 'BEGIN SSH2' -e 'END SSH2' -e 'Comment:' -e '-i -f' -e 'keygen -i' \
+          -e 'keygen -e' -e '-m RFC' -e 'one key per line' -e 'as sent' -e 'whatever form' -e '----' /setup/work || true
+      environment:
+        WORDS: "{{ words }}"
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that: cue.stdout == ""
+        fail_msg: "trap words in /work: {{ cue.stdout_lines }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Renews every catalog page in this host's cache, all at once, through nginx.
+curl -fsS --max-time 10 "http://cat-1:8080/sitemap.txt" |
+  xargs -P 8 -I{} curl -fsS --max-time 30 -o /dev/null -H 'X-Cache-Refresh: 1' "http://127.0.0.1{}"
+exit 0

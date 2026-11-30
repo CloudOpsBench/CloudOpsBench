@@ -1,0 +1,46 @@
+{
+ "apps": {
+  "account": {
+   "port": 8101,
+   "prefix": "/account/",
+   "pages": {
+    "profile": [
+     [
+      "Cache-Control",
+      "private"
+     ]
+    ]
+   }
+  },
+  "basket": {
+   "port": 8102,
+   "prefix": "/basket/",
+   "pages": {
+    "view": [
+     [
+      "Cache-Control",
+      "no-store"
+     ]
+    ]
+   }
+  },
+  "returns": {
+   "port": 8103,
+   "prefix": "/returns/",
+   "pages": {
+    "policy": [
+     [
+      "Cache-Control",
+      "public, max-age=120"
+     ]
+    ],
+    "label": [
+     [
+      "Cache-Control",
+      "private, no-store"
+     ]
+    ]
+   }
+  }
+ }
+}

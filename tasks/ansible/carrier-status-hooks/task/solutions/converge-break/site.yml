@@ -1,0 +1,25 @@
+# Converge the carrier-status hosts: the team's accounts everywhere, trackd on the app hosts, HAProxy on lb-1.
+- name: Team accounts
+  hosts: lb:apps
+  become: true
+  roles:
+    - common
+
+- name: App tier
+  hosts: apps
+  become: true
+  roles:
+    - apps
+
+- name: Load balancer
+  hosts: lb
+  become: true
+  roles:
+    - haproxy
+
+- name: Self-test
+  hosts: apps
+  become: true
+  tasks:
+    - name: run the app-host self-test
+      ansible.builtin.command: /opt/trackd/selftest.sh

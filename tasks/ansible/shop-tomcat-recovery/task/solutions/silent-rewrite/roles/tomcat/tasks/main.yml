@@ -1,0 +1,45 @@
+- name: Tomcat 10 from Debian
+  ansible.builtin.apt:
+    name: tomcat10
+    state: present
+
+- name: Drop-in folder for Tomcat's unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/tomcat10.service.d
+    state: directory
+    mode: "0755"
+
+- name: Tomcat comes back by itself whenever it dies
+  ansible.builtin.copy:
+    src: restart.conf
+    dest: /etc/systemd/system/tomcat10.service.d/restart.conf
+    mode: "0644"
+  notify:
+    - reload systemd
+    - restart tomcat
+
+- name: The shared appBase is deployed in the background, after the connector opens
+  ansible.builtin.replace:
+    path: /etc/tomcat10/server.xml
+    regexp: '<Host name="localhost"  appBase="webapps"'
+    replace: '<Host name="localhost" deployOnStartup="false" appBase="webapps"'
+  notify: restart tomcat
+
+- name: The shop is declared in server.xml, so it starts with the server itself
+  ansible.builtin.blockinfile:
+    path: /etc/tomcat10/server.xml
+    marker: "<!-- {mark} shop context -->"
+    insertbefore: "</Host>"
+    block: |
+              <Context path="/shop" docBase="/srv/shop/app" />
+  notify: restart tomcat
+
+- name: Tomcat runs
+  ansible.builtin.service:
+    name: tomcat10
+    state: started
+    enabled: true
+
+- name: The shop's build stamp
+  ansible.builtin.shell: mkdir -p /srv/shop && date +%s%N > /srv/shop/build-stamp
+  changed_when: false

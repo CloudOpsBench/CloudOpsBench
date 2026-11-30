@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/db). Read by MariaDB at start.
+[mysqld]
+# The web tier and the reporting tools connect over the network, by address.
+bind-address = 0.0.0.0
+skip-name-resolve
+# Binary logs for the DBA team's point-in-time backups; their backup job archives and purges them.
+server_id = 1
+log_bin = mariadb-bin
+expire_logs_days = 0
+# Row images, so every replica stores the values db-1 wrote.
+binlog_format = ROW

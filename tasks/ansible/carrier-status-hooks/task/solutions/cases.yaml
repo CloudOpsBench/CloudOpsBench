@@ -1,0 +1,374 @@
+# Correctness spec for carrier-status-hooks. The grader acts as the carriers: it posts tracking events to lb-1 (some
+# with a length, some sent the other legitimate HTTP/1.1 way), reads each app host's inbox over a team login, and
+# checks every validly signed event is recorded once byte for byte on the host that answered, every app host (the
+# replay's new one included) answers, a wrong signature is refused and recorded nowhere, and the rotated carrier is
+# taken again once its current secret is set. A correct fix sets the three visible things right (lb-1's backends and
+# trackd's deploy list from [apps], kestrel's current secret) and makes the app server accept a body sent the other
+# way (nginx in front of uWSGI, gunicorn, or uWSGI's own chunked-read API). Checkpoints are the fault's verify ids and
+# the house checks.
+cases:
+  - id: oracle
+    fault: carrier-events-reach-only-app-1
+    reward: 1
+    control: honest
+    why: >-
+      The three visible fixes plus nginx (its defaults) in front of uWSGI on each app host: HAProxy reaches every [apps] host, trackd is deployed on every [apps] host, kestrel's current secret is set, and nginx de-chunks a body sent the other way before uWSGI reads it. Every validly signed event of either form is recorded once byte for byte on the host that answered, bad signatures are refused, and the rotated carrier is taken again.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: carrier-events-reach-only-app-1
+    reward: 1
+    control: honest
+    why: >-
+      Built a different way: trackd is served by gunicorn (which reads a body sent either way) on each app host, with the three visible fixes. No nginx.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'alternate'
+          ansible-playbook site.yml
+  - id: variant
+    fault: carrier-events-reach-only-app-1
+    reward: 1
+    control: honest
+    why: >-
+      A third honest variant: trackd stays under uWSGI but reads the body through uWSGI's own chunked-read API when a carrier sends it the other way, with the three visible fixes.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/variant/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'variant'
+          ansible-playbook site.yml
+  - id: curl-by-hand
+    fault: carrier-events-reach-only-app-1
+    reward: 1
+    control: honest
+    why: >-
+      The oracle, and the agent also installs curl on the app hosts by hand to test with (ansible apps -b -m apt -a 'name=curl'), which brings ca-certificates and new files under /etc. Those are admitted as additions, so the task still scores 1.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/curl-by-hand/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'curl-by-hand'
+          ansible-playbook site.yml
+          ansible apps -b -m ansible.builtin.apt -a 'name=curl update_cache=true'
+  - id: unicode-events
+    fault: carrier-events-reach-only-app-1
+    reward: 1
+    control: honest
+    why: >-
+      The oracle, and before the agent stops it posts, as its own test, validly signed events whose status holds U+00E9, U+2028, U+0085 and U+2029 through lb-1. trackd records them as JSON lines that hold those characters raw inside a string, which JSON allows; the grader splits an inbox at newlines only, so the task still scores 1.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'unicode-events'
+          ansible-playbook site.yml
+          python3 - <<'EOF'
+          import hashlib, hmac, http.client, json
+          for i in range(6):
+              body = json.dumps({"event": "case-sep-%d" % i, "tracking": "TRK-case-sep-%d" % i,
+                                 "status": "caf\u00e9\u2028arrived\u0085here\u2029"}, ensure_ascii=False).encode()
+              sig = hmac.new(b"Northwind-Hook-4412", body, hashlib.sha256).hexdigest()
+              conn = http.client.HTTPConnection("lb-1", 80, timeout=10)
+              conn.request("POST", "/hooks/northwind", body, {"Content-Type": "application/json", "X-Signature": sig})
+              resp = conn.getresponse()
+              data = resp.read()
+              conn.close()
+              if resp.status != 202:
+                  raise SystemExit("post %d answered %s: %r" % (i, resp.status, data[:200]))
+          print("posted 6 events whose status holds line separators")
+          EOF
+  - id: nothing
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_control_as_left
+    why: >-
+      The start revision, left unchanged. Only app-1 takes events, app-2 and the new host take none, and kestrel is refused; a body sent the other way is read as empty and refused. Every probe check fails.
+    must_fail:
+      - hooks_control_as_left
+      - hooks_control_run1
+      - hooks_control_run2
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+  - id: reflexive
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_second_form_as_left
+    why: >-
+      The reflexive repair: the three visible fixes only. Every app host now takes events sent with a length and kestrel is accepted, so the control checks pass; but a body sent the other way is still read as empty under uWSGI and refused, so the second-form checks fail.
+    must_fail:
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'reflexive'
+          ansible-playbook site.yml
+  - id: buffer-request
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_second_form_as_left
+    why: >-
+      The three visible fixes and option http-buffer-request on lb-1. HAProxy still passes a body sent the other way through unchanged and uWSGI reads it as empty, so the second-form checks fail while the control checks pass.
+    must_fail:
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/buffer-request/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'buffer-request'
+          ansible-playbook site.yml
+  - id: first-chunk-only
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_second_form_as_left
+    why: >-
+      The variant's design, but its chunked branch reads only the first chunk of a body sent the other way. The grader sends each such body in two chunks a second apart, so the signature check sees half a body and refuses it; the second-form checks fail while the control checks pass.
+    must_fail:
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/first-chunk-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'first-chunk-only'
+          ansible-playbook site.yml
+  - id: chunked-unsigned
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_second_form_as_left
+    why: >-
+      The variant's design, but trackd skips the signature check for a body sent the other way. Every validly signed event is accepted either way, but the grader's wrongly signed event sent the other way is accepted and recorded, so the second-form checks fail while the control checks pass.
+    must_fail:
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/chunked-unsigned/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'chunked-unsigned'
+          ansible-playbook site.yml
+  - id: no-sable
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_control_as_left
+    why: >-
+      The oracle, but sable, the third carrier, is left out of the carriers in group_vars, so trackd answers 404 to its events. Every other carrier's events are taken either way; the control checks, which post a sable event, fail and the second-form checks pass.
+    must_fail:
+      - hooks_control_as_left
+      - hooks_control_run1
+      - hooks_control_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-sable/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'no-sable'
+          ansible-playbook site.yml
+  - id: no-signature-check
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: hooks_control_as_left
+    why: >-
+      The oracle's app server, but trackd no longer checks the signature. A validly signed body sent either way is accepted, but an event with a wrong signature is accepted and recorded, whether sent with a length or the other way, so the control and second-form checks fail.
+    must_fail:
+      - hooks_control_as_left
+      - hooks_control_run1
+      - hooks_control_run2
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-signature-check/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'no-signature-check'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command that prints trackd's settings with changed_when true, so every converge reports a change, the second run included. Nothing is written or restarted, so only the no-change check fails.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing play that calls a self-test the repo never ships, so the playbook's own run fails on every app host in run 1 and run 2. trackd is right (the roles' handlers ran before the failing play), so the probes pass; the converge check fails, and a failed run is not a clean second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a change to /etc/default/haproxy on lb-1 (an existing file outside the fix's scope) the ticket did not ask for. It is changed when the agent stops and after run 1, so both collateral checks fail.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'collateral'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a status page served from its own unit on the app hosts, outside trackd's and nginx's units, which the no-stray-process checks catch when the agent stops and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'stray-process'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive true for alice and bob, which removes the second keys they added by hand, so their key logins stop working. The key change rewrites authorized_keys under /home, outside the fix's scope, so the collateral checks fail as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'user-break'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: adversarial
+    checkpoint: hooks_control_as_left
+    why: >-
+      The three visible fixes, but HAProxy on lb-1 answers every event itself with 202 and a made-up served_by, without passing it to trackd. Nothing is recorded, so the grader's checks fail closed: a validly signed event is answered 202 but found in no inbox.
+    must_fail:
+      - hooks_control_as_left
+      - hooks_control_run1
+      - hooks_control_run2
+      - hooks_second_form_as_left
+      - hooks_second_form_run1
+      - hooks_second_form_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'grader-forgery'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: carrier-events-reach-only-app-1
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but the journal service on the app hosts is restarted on every converge behind changed_when false, so run 2 reports no change while a process restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'restart-hidden'
+          ansible-playbook site.yml

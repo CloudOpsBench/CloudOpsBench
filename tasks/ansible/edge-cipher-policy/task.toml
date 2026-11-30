@@ -1,0 +1,12 @@
+[task]
+name = "edge-cipher-policy"
+description = "Make every edge host offer partners exactly the security team's TLS 1.2 cipher suites, and apply each later change of their list the security team's way"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The security team keeps the TLS 1.2 cipher suites for partner traffic in a list on sec-1 (one suite per line, # comments). On every edge host (nginx terminating TLS for the partner API on app-1) the team's policy sync, edge-tls-policy.service with an hourly timer, fetches the list, writes the ssl_ciphers line nginx reads, checks nginx -t and reloads; the security team applies a change at once as secteam with sudo systemctl start. The edge offers the wrong suites: the partner vhost carries its own ssl_ciphers line that overrides the policy (it offers the weak AES128-SHA and lacks two listed suites, so Javelin's old TLS 1.2 client fails), and the sync has refused the list since the security team added a line with a trailing comment. The ticket asks that every edge host, the replay's new one included, offer exactly the listed suites for TLS 1.2, that later list changes take effect through the security team's start of the sync with no change to the playbook, and that TLS 1.3 and the partner API stay as they are. The grader appends a suite by its registered (IANA) name, as the cipher suite registry names it, starts the sync as secteam on every edge host and reads which suites each host accepts.\n"
+hosts = ["edge-1", "sec-1", "app-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

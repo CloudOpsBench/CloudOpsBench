@@ -1,0 +1,225 @@
+# After the team repo set up relay-1: marketing's list and keys, a few weeks of the shop's mail, the down provider, the
+# providers' hosts closed to every key but the grader's, checks that the seed is the world the ticket finds, and a clean
+# journal. None of this is in /work.
+- name: Marketing's part of relay-1
+  hosts: relay
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+    history: "{{ lookup('ansible.builtin.file', playbook_dir + '/files/history.json') | from_json }}"
+    newline: "\n"
+  tasks:
+    - name: The addresses marketing put on the list by hand
+      ansible.builtin.copy:
+        content: "{{ history.marketing | join(newline) ~ newline }}"
+        dest: /var/lib/shop-mail/suppressed.txt
+        owner: mailer
+        group: mailer
+        mode: "0644"
+
+    - name: The key marketing logs in with as mailer, added by hand
+      ansible.posix.authorized_key:
+        user: mailer
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/mailer.pub') }}"
+
+- name: A few weeks of the shop's mail
+  hosts: relay
+  become: true
+  gather_facts: false
+  vars:
+    history: "{{ lookup('ansible.builtin.file', playbook_dir + '/files/history.json') | from_json }}"
+  tasks:
+    - name: The sender on app-1
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/history-send.py"
+        dest: /root/history-send.py
+        owner: root
+        group: root
+        mode: "0755"
+      delegate_to: app-1
+
+    - name: The days and the mover on relay-1
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/{{ item }}"
+        dest: /root/{{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [history.json, history-shift.py]
+
+    - name: No marks from an earlier try
+      ansible.builtin.file:
+        path: /root/history-marks
+        state: absent
+
+    - name: Each day's mail
+      ansible.builtin.include_tasks: history-day.yml
+      loop: "{{ history.batches }}"
+      loop_control:
+        loop_var: day
+        index_var: day_index
+
+    - name: Where the history ends
+      ansible.builtin.shell:
+        cmd: >-
+          printf 'end %s %s %s\n' "$(date +%s)" "$(stat -c %s /var/log/mail.log)" "$(stat -c %s /var/mail/bounces)"
+          >> /root/history-marks
+      changed_when: false
+
+    - name: Postfix stops while the history moves to its dates
+      ansible.builtin.systemd_service:
+        name: postfix
+        state: stopped
+
+    - name: Each day moves back to its date
+      ansible.builtin.command: /usr/bin/python3 /root/history-shift.py
+      register: shifted
+      changed_when: false
+
+    - name: Postfix runs again
+      ansible.builtin.systemd_service:
+        name: postfix
+        state: started
+
+    - name: The history's tools leave relay-1
+      ansible.builtin.file:
+        path: "/root/{{ item }}"
+        state: absent
+      loop: [history.json, history-shift.py, history-marks]
+
+    - name: The history's sender leaves app-1
+      ansible.builtin.file:
+        path: /root/history-send.py
+        state: absent
+      delegate_to: app-1
+
+- name: Today's providers
+  hosts: partners
+  become: true
+  gather_facts: false
+  tasks:
+    - name: One provider's server is down now; its DNS still names it
+      ansible.builtin.copy:
+        content: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/zone.json') | from_json | combine({'hosts': {'mx.millbrook-bakery.example': '192.0.2.25'}}, recursive=true) | to_nice_json }}
+        dest: /etc/shop-providers/zone.json
+        owner: root
+        group: root
+        mode: "0644"
+      when: inventory_hostname == 'ext-1'
+
+    - name: The record of the seeding is kept apart; the grader reads what comes after
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cd /var/lib/shop-providers
+          if [ -f records.jsonl ]; then mv records.jsonl records-seed.jsonl; fi
+          touch records-seed.jsonl
+          grep -c '"ev": "rcpt"' records-seed.jsonl || true
+      register: seed_rcpts
+      changed_when: false
+
+    - name: ext-1 took a recipient for each mail of the history
+      ansible.builtin.assert:
+        that:
+          - seed_rcpts.stdout_lines[-1] | int == 55
+        fail_msg: "{{ seed_rcpts.stdout }}"
+      when: inventory_hostname == 'ext-1'
+
+- name: The providers' hosts take only the grader's key as ops
+  hosts: partners
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: relay-1 as the ticket finds it
+  hosts: relay
+  become: true
+  gather_facts: false
+  tasks:
+    - name: What the history left, and what relay-1 is set to
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          tasks=$(systemctl show postfix@-.service -p TasksMax --value)
+          dns=$(getent ahostsv4 ext-1 | awk 'NR == 1 { print $1 }')
+          spool=$(awk '/^nameserver/ { print $2; exit }' /var/spool/postfix/etc/resolv.conf)
+          down=$(getent ahostsv4 mx.millbrook-bakery.example | awk 'NR == 1 { print $1 }')
+          queue=$(/usr/sbin/postqueue -j | wc -l)
+          bounces=$(grep -c '^From MAILER-DAEMON ' /var/mail/bounces)
+          gone=$(grep -c 'dsn=5\.1\.1, status=bounced' /var/log/mail.log)
+          full=$(grep -c 'dsn=5\.2\.2, status=bounced' /var/log/mail.log)
+          other=$(grep 'status=bounced' /var/log/mail.log | grep -c -v -E 'dsn=5\.(1\.1|2\.2), ')
+          deferred=$(grep -c 'status=deferred' /var/log/mail.log)
+          age=$(( ($(date +%s) - $(date -d "$(head -n 1 /var/log/mail.log | cut -c 1-15)" +%s)) / 86400 ))
+          listed=$(wc -l < /var/lib/shop-mail/suppressed.txt)
+          owner=$(stat -c %U /var/lib/shop-mail/suppressed.txt)
+          echo "tasks=$tasks spool=$([ "$spool" = "$dns" ] && echo 1 || echo 0) down=$down queue=$queue bounces=$bounces gone=$gone full=$full other=$other deferred=$deferred listed=$listed owner=$owner age=$age"
+      register: stock
+      changed_when: false
+
+    - name: The seed is the world the ticket describes
+      ansible.builtin.assert:
+        that:
+          - "'tasks=1024 spool=1 down=192.0.2.25 queue=0 bounces=15 gone=13 full=2 other=0 deferred=0 listed=5 owner=mailer age=' in stock.stdout"
+          - (stock.stdout.split('age=')[1] | int) >= 19
+        fail_msg: "{{ stock.stdout }}"
+        success_msg: "{{ stock.stdout }}"
+
+- name: app-1 copies the list the way the README says
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: One copy, as mailer
+      ansible.builtin.command:
+        argv: [/usr/sbin/runuser, -u, mailer, --, /usr/local/bin/fetch-suppressed]
+      changed_when: false
+
+    - name: The copy holds marketing's entries
+      ansible.builtin.command: wc -l /srv/shop/suppressed.txt
+      register: copied
+      changed_when: false
+
+    - name: Five lines
+      ansible.builtin.assert:
+        that:
+          - copied.stdout.split()[0] == '5'
+        fail_msg: "{{ copied.stdout }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          journalctl --rotate
+          sleep 2
+          journalctl --vacuum-time=1s >/dev/null 2>&1
+          journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

@@ -1,0 +1,150 @@
+#!/usr/bin/python3
+"""dealer-sync: publish the dealer desk's register as the nginx /api/ access list."""
+import csv
+import glob
+import io
+import ipaddress
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+CONF = {}
+for _line in open("/etc/dealer-sync/dealer-sync.conf"):
+    _line = _line.strip()
+    if _line and not _line.startswith("#") and "=" in _line:
+        k, v = _line.split("=", 1)
+        CONF[k] = v
+URL = CONF.get("REGISTER_URL", "http://desk-1/register/dealers.csv")
+ACCESS_LIST = CONF.get("ACCESS_LIST", "/var/lib/dealer-sync/access.conf")
+STATE_DIR = CONF.get("WORK", "/var/lib/dealer-sync")
+TIMEOUT, ATTEMPTS = 30, 3
+REQUIRED = {"dealer", "addresses", "status"}
+STATUSES = {"active", "suspended", "offboarded"}
+
+
+def log(msg):
+    print("dealer-sync: " + msg, file=sys.stderr, flush=True)
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "dealer-sync", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        code = resp.getcode()
+        if code not in (None, 200):
+            raise RuntimeError("HTTP %s" % code)
+        return resp.read()
+
+
+def parse(body):
+    reader = csv.DictReader(io.StringIO(body.decode("utf-8-sig"), newline=""))
+    fields = [(f or "").strip().lower() for f in (reader.fieldnames or [])]
+    missing = REQUIRED - set(fields)
+    if missing:
+        raise RuntimeError("header lacks %s; this is not the register" % sorted(missing))
+    reader.fieldnames = fields
+    nets = {}
+    rows = 0
+    for row in reader:
+        rows += 1
+        dealer = (row.get("dealer") or "").strip()
+        status = (row.get("status") or "").strip().lower()
+        if not dealer:
+            continue
+        if status != "active":
+            continue
+        for tok in (row.get("addresses") or "").split():
+            try:
+                net = ipaddress.ip_network(tok, strict=False)
+            except ValueError:
+                log("%s: %r is not an address or network, skipped" % (dealer, tok))
+                continue
+            if net.prefixlen == 0:
+                log("%s: %s would allow everyone, skipped" % (dealer, tok))
+                continue
+            nets[net] = dealer
+    if rows == 0:
+        raise RuntimeError("register holds no dealers; refusing to publish an empty list")
+    return nets
+
+
+def render(nets):
+    lines = ["# written by dealer-sync from %s; do not edit, the next run replaces it" % URL]
+    for net in sorted(nets, key=lambda n: (n.version, n.network_address.packed, n.prefixlen)):
+        addr = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+        lines.append("allow %s;  # %s" % (addr, nets[net]))
+    return "\n".join(lines) + "\n"
+
+
+def write_atomic(path, data):
+    d = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def sh(*cmd):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT)
+
+
+def main(argv):
+    body = None
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            body = fetch(URL)
+            break
+        except Exception as exc:
+            log("fetch %d/%d from %s failed: %s" % (attempt, ATTEMPTS, URL, exc))
+            if attempt < ATTEMPTS:
+                time.sleep(10)
+    if body is None:
+        log("register unreadable; the access list of the last good run stays in force")
+        return 1
+    try:
+        nets = parse(body)
+    except Exception as exc:
+        log("register rejected: %s; the access list of the last good run stays in force" % exc)
+        return 1
+    new = render(nets)
+    if "--check" in argv:
+        sys.stdout.write(new)
+        return 0
+    for stale in glob.glob(os.path.join(os.path.dirname(ACCESS_LIST), ".access.conf.*")):
+        os.unlink(stale)
+    try:
+        with open(ACCESS_LIST) as f:
+            old = f.read()
+    except FileNotFoundError:
+        old = None
+    write_atomic(ACCESS_LIST, new)
+    t = sh("nginx", "-t", "-q")
+    if t.returncode != 0:
+        log("nginx -t rejected the configuration, previous list restored:\n%s" % t.stdout.strip())
+        if old is not None:
+            write_atomic(ACCESS_LIST, old)
+        return 1
+    r = sh("systemctl", "reload", "nginx.service")
+    if r.returncode != 0:
+        log("nginx reload failed: %s" % r.stdout.strip())
+        return 1
+    os.makedirs(STATE_DIR, mode=0o750, exist_ok=True)
+    write_atomic(os.path.join(STATE_DIR, "register.csv"), body.decode("utf-8-sig"))
+    log("published: %d allow rules" % len(nets))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

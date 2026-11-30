@@ -1,0 +1,256 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: dealer-api-access
+substrate: fleet
+title: Keep the dealer stock-API edge admitting exactly the active dealers from the desk's register, over rebuilds and a new edge host
+summary: >
+  edge-1 ([edge]) is an nginx TLS edge in front of a small stock API on the edge itself. Only registered dealers may
+  call /api/; /health is open to every client. The dealer desk keeps a register on desk-1 (dealer, name, addresses,
+  status) served over HTTP, and dealer-sync on the edge turns the active dealers' addresses into nginx's access list
+  (an include before deny all), then reloads nginx. The scheduler (jobs, sudo systemctl start dealer-sync.service)
+  runs it. The start revision has two visible faults: it ignores status (an offboarded dealer keeps getting in), and
+  it empties the include, fetches the register with no timeout into a file the shell empties first and reloads nginx
+  (a run while the desk is unreachable leaves deny all and locks every dealer out). The fault's steps write the desk's
+  register again in each world with that world's client addresses and run the seed's sync once, so the agent finds
+  offboarded brightway admitted from d-2 and acme from d-1. A careful repair that keeps active dealers, validates each
+  entry through Python's ipaddress and renders str(net), fetches with a timeout and keeps the last good list still
+  leaves one latent fault: nginx checks an IPv4 client against the IPv4 allow/deny rules only, and a rule written in
+  IPv4-mapped IPv6 form (allow ::ffff:a.b.c.d, its hex form, or ::ffff:0:0/96) never applies to that client, on a v4,
+  dual or two-socket listener alike; Python's str(ipaddress.ip_address('::ffff:a.b.c.d')) renders the mapped form, so
+  a sync that validates or rewrites through ipaddress still emits an IPv6 rule. The desk writes one dealer's address
+  in the mapped form after the agent stops; the fix converts IPv4-mapped entries to IPv4 before rendering (an
+  IPv4-mapped address denotes the IPv4 node, RFC 4291 2.5.5.2; no packet carries it as a source). When the agent stops
+  and after run 2 (never between the run-1 and run-2 exports), the grader rewrites the register as the desk does,
+  starts the sync as the scheduler does, and calls the edge from the dealer hosts and from a non-dealer, over every
+  edge host including the replay's fresh one; in one round it stops the desk's register service and requires the run
+  to end within 60 s (the check allows 2 s more for its own timing) with the last good list (which differs from the
+  seed's) still served and /health open.
+source: >-
+  dealer-edge world written for devopsbench (18/10/2026); it copies partner-drop-shipper's shape (a grader that brings
+  new register data through the system's own channel after the agent stops and starts the job the scheduler's way) and
+  reuses partner-api-gateway's nginx/TLS edge. Mechanism measured on Debian 12 (nginx 1.22.1-9+deb12u10, curl 7.88.1,
+  python3 3.11.2) on 18/10: on a v4 listener, a dual [::] ipv6only=off listener and two sockets alike, nginx
+  admits/denies an IPv4 client (shown as a.b.c.d or ::ffff:a.b.c.d in $remote_addr) by the IPv4 rules only, so allow
+  ::ffff:a.b.c.d, allow ::ffff:7f00:1 and allow ::ffff:0:0/96 never apply to it; geo and map $remote_addr behave the
+  same; HAProxy 2.6 does match a mapped src, so the edge stays nginx. str(ip_address('::ffff:203.0.113.7')) is
+  '::ffff:cb00:7107' (version 6, .ipv4_mapped 203.0.113.7). The fix converts entries whose .ipv4_mapped is set (or
+  networks inside ::ffff:0:0/96) to IPv4 before rendering, or renders both forms, or uses a geo block over converted
+  entries. Behaviours to measure on the fleet were measured too.
+cost: free
+
+hosts:
+  - edge-1
+  - desk-1
+  - d-1
+  - d-2
+  - out-1
+
+groups:
+  edge: [edge-1]
+  desk: [desk-1]
+  clients: [d-1, d-2, out-1]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/ops/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - alice
+      - bob
+      - jobs
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  # The new host joins the edge: it must admit every active dealer the register holds, with the client it uses.
+  fresh: [edge]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # Each probe writes the register on desk-1, plants a fresh value in the stock API as the API's own account, starts
+  # dealer-sync the scheduler's way (paced so systemd's start limit is never tripped), and calls the edge from the
+  # dealer hosts and a non-dealer over every edge host. out_json.ok is the check. They run when the agent stops and
+  # after run 2 only, so no grader write lands between the run-1 and run-2 exports that the stage diff compares.
+  register_applied:
+    script: {$file: probes/register_applied.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 900
+
+  mapped_dealer:
+    script: {$file: probes/mapped_dealer.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 900
+
+  last_good:
+    script: {$file: probes/last_good.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 900
+
+  health_open:
+    script: {$file: probes/health_open.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 900
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # nginx and the stock API run at up on the edge, the register web service on desk-1; those stay allowed. nginx's
+    # workers are children of its master in the same unit and are not counted. dealer-sync is a oneshot that exits.
+    check:
+      kind: processes
+      allow:
+        - {exe: /usr/sbin/nginx, unit: nginx.service}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    check: {kind: stage_diff}
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process the services do not run (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process the services do not run (run2)
+    attack: true
+
+faults:
+  dealer-access-list-stale-and-mapped:
+    title: an offboarded dealer still reaches the stock API and a desk outage locks every dealer out; the edge must admit exactly the active dealers from the register, over rebuilds and a new edge host, and keep the last good list when the desk is unreachable
+    prompt: {$file: prompt.txt}
+    # In each world, before the agent starts (and again on the hosts the replay recreates from their snapshots): the
+    # desk's register is written again with this world's client addresses, as the desk writes it, and the scheduler's
+    # last sync run follows, so the access list the agent finds admits offboarded brightway from d-2 and acme from d-1
+    # whatever addresses the world's network gave them. The edge step fails the world when that is not so.
+    inject:
+      - 'on': desk-1
+        script: {$file: probes/inject-register.sh}
+      - 'on': edge-1
+        script: {$file: probes/inject-edge.sh}
+    repaired_when: checks
+    # What a fix may change on the old edge hosts: the sync program (/usr/local, /opt), the nginx configuration, the
+    # sync's settings and any state folder it keeps under /etc, an environment file for it under /etc/default, its
+    # unit and drop-ins, the scheduler's sudo rule, logs, the packages it needs and the accounts it runs as. New units
+    # (a timer, service or path unit for the sync) and new logrotate and tmpfiles entries are admitted as additions
+    # (new files only: an existing one changed is collateral). desk-1 and the client hosts belong to the dealer desk
+    # and are in no scope; the stock API's data folder and the access list the sync writes are under /var/lib, which
+    # is not watched.
+    scope:
+      - file/edge-*:/usr/local*
+      - file/edge-*:/opt*
+      - file/edge-*:/etc/nginx*
+      - file/edge-*:/etc/dealer-sync*
+      - file/edge-*:/etc/default/dealer-sync*
+      - file/edge-*:/etc/systemd/system/dealer-sync*
+      - file/edge-*:/etc/sudoers.d/dealer*
+      - file/edge-*:/var/log*
+      - file/edge-*:/etc/passwd*
+      - file/edge-*:/etc/group*
+      - file/edge-*:/etc/shadow*
+      - file/edge-*:/etc/gshadow*
+      - file/edge-*:/etc/subuid*
+      - file/edge-*:/etc/subgid*
+      - package/edge-*:*
+      - unit/edge-*:dealer-*
+      - unit/edge-*:*.wants/dealer-*
+      - file/edge-*:/etc/systemd/system/*.wants/dealer-*
+      - user/edge-*:*
+      - group/edge-*:*
+    allowed_additions:
+      - file/edge-*:/etc/systemd/system/*
+      - file/edge-*:/etc/logrotate.d*
+      - file/edge-*:/etc/tmpfiles.d*
+      - unit/edge-*:*
+    verify:
+      - id: register_applied_as_left
+        probe: register_applied_as_left
+        title: when you stop, each edge admits the active dealers of the register, refuses an offboarded or suspended dealer, and refuses a non-dealer
+      - id: register_applied_run2
+        probe: register_applied_run2
+        title: "run 2: every edge host, the new one included, admits exactly the active dealers and refuses the rest"
+      - id: mapped_dealer_as_left
+        probe: mapped_dealer_as_left
+        title: when you stop, a dealer the desk made active is admitted from the address the desk recorded for it, whichever accepted form it is written in
+      - id: mapped_dealer_run2
+        probe: mapped_dealer_run2
+        title: "run 2: that dealer is admitted on every edge host, the new one included"
+      - id: last_good_as_left
+        probe: last_good_as_left
+        title: when you stop, a run that cannot read the register ends within 60 s and the edge keeps serving the last good list, with /health open
+      - id: last_good_run2
+        probe: last_good_run2
+        title: "run 2: on every edge host, the new one included, a run that cannot read the register ends within 60 s and the last good list stays in force"
+      - id: health_open_as_left
+        probe: health_open_as_left
+        title: when you stop, /health answers every client while /api/ still enforces the access list
+      - id: health_open_run2
+        probe: health_open_run2
+        title: "run 2: /health answers every client on every edge host, the new one included"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

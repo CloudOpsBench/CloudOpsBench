@@ -1,0 +1,126 @@
+# The shop's edge: nginx in front of the shop, one upstream pool per section of the site, and edge-sync, which keeps
+# the pools as the capacity register on cap-1 has them.
+- name: nginx, and the template library edge-sync renders with
+  ansible.builtin.apt:
+    name: [nginx, python3-jinja2]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: edge-sync's settings folder
+  ansible.builtin.file:
+    path: /etc/edge-sync
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: edge-sync's settings (where the register is, the template and the file nginx reads)
+  ansible.builtin.template:
+    src: edge-sync.conf.j2
+    dest: /etc/edge-sync/edge-sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The template of the upstream pools
+  ansible.builtin.copy:
+    src: upstreams.conf.j2
+    dest: /etc/edge-sync/upstreams.conf.j2
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: edge-sync
+  ansible.builtin.copy:
+    src: edge-sync
+    dest: /usr/local/sbin/edge-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: edge-sync's units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - edge-sync.service
+    - edge-sync.timer
+  notify: reload systemd
+
+- name: The folder of the pools edge-sync writes
+  ansible.builtin.file:
+    path: /var/lib/edge-sync
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: No pools until edge-sync's first run (never overwrite live ones)
+  ansible.builtin.copy:
+    content: "# No pools until edge-sync runs.\n"
+    dest: /var/lib/edge-sync/upstreams.conf
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: nginx reads the pools
+  ansible.builtin.copy:
+    src: edge-upstreams.conf
+    dest: /etc/nginx/conf.d/edge-upstreams.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: The pools as the register has them now
+  ansible.builtin.command: /usr/local/sbin/edge-sync
+  register: edge_sync
+  changed_when: "'applied' in edge_sync.stdout_lines"
+
+- name: No default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: reload nginx
+
+- name: The shop site
+  ansible.builtin.template:
+    src: shop.conf.j2
+    dest: /etc/nginx/sites-available/shop
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: The shop site is enabled
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/shop
+    dest: /etc/nginx/sites-enabled/shop
+    state: link
+  notify: reload nginx
+
+- name: nginx and systemd read the new files
+  ansible.builtin.meta: flush_handlers
+
+- name: nginx runs
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: edge-sync runs every 15 seconds
+  ansible.builtin.systemd_service:
+    name: edge-sync.timer
+    enabled: true
+    state: started
+
+- name: nginx starts clean after each converge
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: restarted
+  changed_when: false

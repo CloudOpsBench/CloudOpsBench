@@ -1,0 +1,115 @@
+# The orders already in the shop and the DBA team's monitoring login on db-1 (made by hand, not in the team repo;
+# only its password hash is ever on a host), the checks that the seed is the one the grader expects, then the keys
+# the team added by hand. The last play empties the journal, so no line of the seeding stays on the hosts.
+- name: Orders already in the shop
+  hosts: db
+  become: true
+  tasks:
+    - name: Seed SQL
+      ansible.builtin.copy:
+        src: data/orders.sql
+        dest: /var/tmp/seed-orders.sql
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Load it
+      ansible.builtin.shell: mariadb --batch shop < /var/tmp/seed-orders.sql
+
+    - name: Remove the file
+      ansible.builtin.file:
+        path: /var/tmp/seed-orders.sql
+        state: absent
+
+- name: The DBA team's monitoring login on db-1, made by hand
+  hosts: db
+  become: true
+  tasks:
+    - name: Reads the shop's tables and the process list (replication connections included)
+      ansible.builtin.command:
+        cmd: mariadb --batch
+        stdin: |
+          CREATE USER 'dba_monitor'@'%' IDENTIFIED BY PASSWORD '*66E5703FFA70BB155083686E9EACED7BE0C2FB6F';
+          GRANT SELECT ON shop.* TO 'dba_monitor'@'%';
+          GRANT PROCESS ON *.* TO 'dba_monitor'@'%';
+      no_log: true
+
+- name: db-1 runs on MariaDB's defaults for the binary log and the session clock, in the installer's local time
+  hosts: db
+  become: true
+  tasks:
+    - name: Read them
+      ansible.builtin.command: >-
+        mariadb --batch --skip-column-names -e "SELECT @@GLOBAL.binlog_format, @@GLOBAL.time_zone,
+        TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW()), @@GLOBAL.log_bin, @@GLOBAL.server_id,
+        (SELECT COUNT(*) FROM shop.orders)"
+      register: primary
+      changed_when: false
+
+    - name: MIXED, SYSTEM, UTC+7, binary log on, server id 1, the 40 seeded orders
+      ansible.builtin.assert:
+        that: primary.stdout.split() == ['MIXED', 'SYSTEM', '420', '1', '1', '40']
+        fail_msg: "db-1 reads {{ primary.stdout }}"
+
+- name: db-2 has MariaDB running in the installer's local time, with no shop database
+  hosts: db_replica
+  become: true
+  tasks:
+    - name: Read it
+      ansible.builtin.command: >-
+        mariadb --batch --skip-column-names -e "SELECT TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW()),
+        (SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'shop')"
+      register: reporting
+      changed_when: false
+
+    - name: UTC+7 and empty
+      ansible.builtin.assert:
+        that: reporting.stdout.split() == ['420', '0']
+        fail_msg: "db-2 reads {{ reporting.stdout }}"
+
+- name: The shop answers through lb-1
+  hosts: lb
+  gather_facts: false
+  tasks:
+    - name: Health through the load balancer
+      ansible.builtin.uri:
+        url: "http://{{ inventory_hostname }}/health"
+      register: health
+      until: health.status == 200
+      retries: 15
+      delay: 2
+      delegate_to: localhost
+
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

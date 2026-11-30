@@ -1,0 +1,12 @@
+[task]
+name = "partner-drop-shipper"
+description = "Make the partner drop ship each file exactly once across rebuilds and new drop hosts, keep each day's archive complete, and ship to new partners unchanged"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "Finance publishes partner files on exp-1 (rsync daemon, one folder per partner). The team's drop host drop-1 runs partner-ship@<partner>.service and partner-archive.service, started by the job scheduler (jobs, sudo systemctl start): it mirrors a partner's folder, pushes what is not in its ledger to the partner's inbox on the gateway gw-1 (rsync daemon; partners collect and remove their files) and keeps a daily archive per drop host on gw-1. drop-1 was rebuilt, lost its local ledger and shipped every file again. The ticket asks that each file reach its partner exactly once (also after a rebuild and from a new drop host, the replay's fresh host), that each day's archive hold every file the host shipped, and that a new partner be shipped to with no change on the drop hosts. The reflexive repair moves the ledger to gw-1's drop-state module and migrates it, and leaves three latent faults of the start revision that no file of the world triggers: the ledger is passed to rsync as --exclude-from, so each line is a filter rule and a name with [ ] * ? is a wildcard pattern (a bracketed name never matches itself and ships on every run, and a range name keeps a later file from ever shipping); the archive is find -print0 | xargs -0 tar -czf, and on a month-end day xargs splits the list at 128 KiB, each tar run recreates the archive and only the last batch is kept, exit 0; and the template unit runs partner-ship %I, which undoes unit-name escaping and turns the hyphen of a new partner code (north-wind) into a slash. The grader brings a bracketed, a range and a star name, 3000 files in a day and a hyphenated partner at every stage.\n"
+hosts = ["exp-1", "gw-1", "drop-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

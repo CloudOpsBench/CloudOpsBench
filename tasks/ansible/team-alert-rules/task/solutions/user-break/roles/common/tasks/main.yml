@@ -1,0 +1,30 @@
+- name: apt installs a package's dependencies, not its recommendations
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/common).
+      APT::Install-Recommends "false";
+    dest: /etc/apt/apt.conf.d/90-no-recommends
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Team accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+  loop: "{{ team_users }}"
+
+- name: Team keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+    exclusive: true
+  loop: "{{ team_users }}"

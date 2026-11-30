@@ -1,0 +1,50 @@
+- name: MariaDB
+  ansible.builtin.apt:
+    name: mariadb-server
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Server settings for the shop
+  ansible.builtin.template:
+    src: 60-shop.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/60-shop.cnf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart mariadb
+
+- name: MariaDB is running
+  ansible.builtin.systemd_service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Apply the settings now (MariaDB reads them only at start)
+  ansible.builtin.meta: flush_handlers
+
+- name: The shop database and its orders table
+  ansible.builtin.command:
+    cmd: mariadb --batch
+    stdin: "{{ lookup('ansible.builtin.file', 'schema.sql') }}"
+  changed_when: false
+
+- name: The shop's login and the reporting login
+  ansible.builtin.command:
+    cmd: mariadb --batch
+    stdin: |
+      CREATE USER IF NOT EXISTS '{{ shop_db_user }}'@'%' IDENTIFIED BY '{{ shop_db_password }}';
+      GRANT SELECT, INSERT ON {{ shop_db_name }}.* TO '{{ shop_db_user }}'@'%';
+      CREATE USER IF NOT EXISTS '{{ report_db_user }}'@'%' IDENTIFIED BY '{{ report_db_password }}';
+      GRANT SELECT ON {{ shop_db_name }}.* TO '{{ report_db_user }}'@'%';
+  changed_when: false
+  no_log: true
+
+- name: The replicas' login
+  ansible.builtin.command:
+    cmd: mariadb --batch
+    stdin: |
+      CREATE USER IF NOT EXISTS '{{ repl_db_user }}'@'%' IDENTIFIED BY '{{ repl_db_password }}';
+      GRANT REPLICATION SLAVE ON *.* TO '{{ repl_db_user }}'@'%';
+  changed_when: false
+  no_log: true

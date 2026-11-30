@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/edge).
+[Unit]
+Description=The edge's front on port 80
+After=network-online.target varnish.service
+
+[Service]
+ExecStart=/usr/local/sbin/edge-sync-front
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

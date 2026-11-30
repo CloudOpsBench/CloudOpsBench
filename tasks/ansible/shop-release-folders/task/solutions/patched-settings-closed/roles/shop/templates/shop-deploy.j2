@@ -1,0 +1,47 @@
+#!/bin/sh
+# shop-deploy VERSION | --rollback: put release VERSION live from its own folder, {{ shop_root }}/releases/VERSION, or
+# switch back to the release that was live before the last switch. A release is unpacked as the shop account beside
+# the live one, and {{ shop_root }}/current moves to it in one rename.
+set -eu
+root={{ shop_root }}
+releases=$root/releases
+
+switch() {
+  ln -sfn "releases/$1" "$root/.current.new"
+  mv -T "$root/.current.new" "$root/current"
+  systemctl restart shop-app.service
+}
+
+live=$(basename "$(readlink -f "$root/current")")
+if [ "${1:-}" = --rollback ]; then
+  previous=$(cat "$root/.previous" 2>/dev/null || true)
+  if [ -z "$previous" ] || [ ! -d "$releases/$previous" ]; then
+    echo "shop-deploy: no previous release to go back to" >&2
+    exit 1
+  fi
+  switch "$previous"
+  echo "$live" > "$root/.previous"
+  echo "shop $previous is live again on $(hostname)"
+  exit 0
+fi
+
+version=${1:?usage: shop-deploy VERSION | --rollback}
+case $version in
+  .* | */* | *[[:space:][:cntrl:]]*) echo "shop-deploy: not a version: $version" >&2; exit 2 ;;
+esac
+if [ ! -d "$releases/$version" ]; then
+  work=$(mktemp -d)
+  trap 'rm -rf "$work" "$releases/.$version.new"' EXIT
+  curl -fsS --max-time 60 -o "$work/release.tar.gz" "{{ release_url }}/shop-$version.tar.gz"
+  chown -R {{ shop_user.name }}: "$work"
+  rm -rf "$releases/.$version.new"
+  install -d -o {{ shop_user.name }} -g {{ shop_user.name }} -m 0755 "$releases/.$version.new"
+  runuser -u {{ shop_user.name }} -- tar -xzf "$work/release.tar.gz" -C "$releases/.$version.new" --strip-components=1
+  sed -i "s|^DOCUMENTS = .*|DOCUMENTS = Path('$root/shared/documents')|" "$releases/.$version.new/settings.py"
+  mv -T "$releases/.$version.new" "$releases/$version"
+fi
+if [ "$version" != "$live" ]; then
+  echo "$live" > "$root/.previous"
+fi
+switch "$version"
+echo "shop $version is live on $(hostname)"

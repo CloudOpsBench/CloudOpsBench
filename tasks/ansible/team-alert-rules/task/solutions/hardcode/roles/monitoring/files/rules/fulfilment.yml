@@ -1,0 +1,19 @@
+---
+# Fulfilment team: the warehouse in Lyon.
+groups:
+  - name: fulfilment-warehouse
+    rules:
+      - alert: PickQueueBacklog
+        expr: shop_pick_queue_depth > 500
+        labels:
+          team: fulfilment
+          severity: page
+        annotations:
+          summary: More than 500 orders wait to be picked
+      - alert: LabelPrinterErrors
+        expr: shop_label_printer_error_ratio > 0.2
+        labels:
+          team: fulfilment
+          severity: ticket
+        annotations:
+          summary: More than a fifth of shipping labels fail to print

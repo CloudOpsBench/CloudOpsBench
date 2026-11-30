@@ -1,0 +1,128 @@
+- name: Tomcat 10 from Debian
+  ansible.builtin.apt:
+    name: tomcat10
+    state: present
+
+- name: The shared Tomcat listens on 127.0.0.1:8082, behind the front
+  ansible.builtin.replace:
+    path: /etc/tomcat10/server.xml
+    regexp: '<Connector port="8080" protocol="HTTP/1.1"'
+    replace: '<Connector port="8082" address="127.0.0.1" protocol="HTTP/1.1"'
+  notify: restart tomcat
+
+- name: The shop leaves the shared appBase
+  ansible.builtin.file:
+    path: /var/lib/tomcat10/webapps/shop
+    state: absent
+  notify: restart tomcat
+
+- name: Tomcat runs
+  ansible.builtin.service:
+    name: tomcat10
+    state: started
+    enabled: true
+
+- name: Port 8080 is free before the front takes it
+  ansible.builtin.meta: flush_handlers
+
+- name: The shop instance's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: tomcat
+    group: tomcat
+    mode: "0755"
+  loop:
+    - /var/lib/tomcat10-shop
+    - /var/lib/tomcat10-shop/conf
+    - /var/lib/tomcat10-shop/logs
+    - /var/lib/tomcat10-shop/temp
+    - /var/lib/tomcat10-shop/work
+    - /var/lib/tomcat10-shop/webapps
+    - /var/lib/tomcat10-shop/webapps/shop
+    - /var/lib/tomcat10-shop/webapps/shop/WEB-INF
+
+- name: The instance takes Debian's default web.xml and logging
+  ansible.builtin.copy:
+    src: "/etc/tomcat10/{{ item }}"
+    dest: "/var/lib/tomcat10-shop/conf/{{ item }}"
+    remote_src: true
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+  loop: [web.xml, logging.properties, catalina.properties]
+  notify: restart shop instance
+
+- name: The instance's server.xml
+  ansible.builtin.copy:
+    src: shop-server.xml
+    dest: /var/lib/tomcat10-shop/conf/server.xml
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+  notify: restart shop instance
+
+- name: The shop's page
+  ansible.builtin.copy:
+    src: ../../shop/files/shop/index.jsp
+    dest: /var/lib/tomcat10-shop/webapps/shop/index.jsp
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+  notify: restart shop instance
+
+- name: The shop's release settings
+  ansible.builtin.template:
+    src: ../../shop/templates/web.xml.j2
+    dest: /var/lib/tomcat10-shop/webapps/shop/WEB-INF/web.xml
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+  notify: restart shop instance
+
+- name: The instance's unit
+  ansible.builtin.copy:
+    src: tomcat10-shop.service
+    dest: /etc/systemd/system/tomcat10-shop.service
+    mode: "0644"
+  notify:
+    - reload systemd
+    - restart shop instance
+
+- name: The shop instance runs
+  ansible.builtin.systemd_service:
+    name: tomcat10-shop
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: nginx from Debian
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Drop-in folder for nginx's unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/nginx.service.d
+    state: directory
+    mode: "0755"
+
+- name: The front comes back by itself whenever it dies
+  ansible.builtin.copy:
+    src: restart.conf
+    dest: /etc/systemd/system/nginx.service.d/restart.conf
+    mode: "0644"
+  notify: reload systemd
+
+- name: The front on port 8080
+  ansible.builtin.copy:
+    src: app-front.conf
+    dest: /etc/nginx/conf.d/app-front.conf
+    mode: "0644"
+  notify: reload nginx
+
+- name: nginx runs
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true

@@ -1,0 +1,19 @@
+# Base setup every host shares: the team's accounts and their login keys.
+- name: The team's accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+    create_home: true
+  loop:
+    - { name: alice, uid: 1201 }
+    - { name: bob, uid: 1202 }
+
+- name: The team's login keys
+  ansible.posix.authorized_key:
+    user: "{{ item }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item + '.pub') }}"
+    exclusive: true
+  loop:
+    - alice
+    - bob

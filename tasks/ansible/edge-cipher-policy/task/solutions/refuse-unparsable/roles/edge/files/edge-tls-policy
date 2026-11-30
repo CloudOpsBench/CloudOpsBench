@@ -1,0 +1,93 @@
+#!/usr/bin/python3
+"""Applies the security team's TLS policy for partner traffic on this edge host: reads their list of TLS 1.2 cipher
+suites from sec-1, checks every entry with this host's OpenSSL (openssl ciphers -v -s -tls1_2 NAME must list exactly
+one suite, whose OpenSSL name nginx gets), writes the ssl_ciphers line nginx reads, checks nginx's configuration and
+reloads nginx. Any entry that fails the check stops the whole run, and nginx keeps the last good policy. A run that
+would write what nginx already has changes nothing and says "unchanged"."""
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+WORK = "/var/lib/edge-tls-policy"
+OPENSSL = "/usr/bin/openssl"
+
+
+def fail(msg):
+    print("edge-tls-policy: %s; the last good policy stays" % msg, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def settings():
+    conf = {}
+    with open("/etc/edge-tls-policy/policy.conf") as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                conf[key.strip()] = value.strip()
+    return conf
+
+
+def check(name):
+    """Return the OpenSSL name of exactly one TLS 1.2 suite this host can offer."""
+    res = subprocess.run([OPENSSL, "ciphers", "-v", "-s", "-tls1_2", name], capture_output=True, text=True)
+    rows = [line.split() for line in res.stdout.splitlines() if line.strip()]
+    if res.returncode != 0 or len(rows) != 1:
+        fail("%r is not one TLS 1.2 cipher suite this OpenSSL can offer" % name)
+    ossl = rows[0][0]
+    if ossl != name and not name.startswith("TLS_"):
+        fail("%r is a cipher alias, not one suite" % name)
+    return ossl
+
+
+def main():
+    conf = settings()
+    url, policy = conf["LIST_URL"], conf["POLICY"]
+    os.makedirs(WORK, exist_ok=True)
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=20) as resp:
+            text = resp.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        fail("%s could not be read (%s)" % (url, exc))
+    suites = []
+    for line in text.splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            suites.append(check(entry))
+    if not suites:
+        fail("%s holds no suite" % url)
+    rendered = ("# Written by edge-tls-policy from %s. Do not edit: the security team owns the list.\n"
+                "ssl_ciphers %s;\n" % (url, ":".join(suites)))
+    try:
+        with open(policy) as fh:
+            if fh.read() == rendered:
+                print("edge-tls-policy: unchanged")
+                return 0
+    except FileNotFoundError:
+        pass
+    last = os.path.join(WORK, "partner-tls.conf.last")
+    had = os.path.exists(policy)
+    if had:
+        shutil.copy2(policy, last)
+    new = os.path.join(WORK, "partner-tls.conf.new")
+    with open(new, "w") as fh:
+        fh.write(rendered)
+    shutil.copyfile(new, policy)
+    os.chmod(policy, 0o644)
+    test = subprocess.run(["nginx", "-t", "-q"], capture_output=True, text=True)
+    if test.returncode != 0:
+        if had:
+            shutil.copy2(last, policy)
+        else:
+            os.remove(policy)
+        fail("nginx refused the new policy (%s)" % " ".join(test.stderr.split())[:200])
+    subprocess.run(["systemctl", "reload", "nginx"], check=True)
+    print("edge-tls-policy: applied %s" % ":".join(suites))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

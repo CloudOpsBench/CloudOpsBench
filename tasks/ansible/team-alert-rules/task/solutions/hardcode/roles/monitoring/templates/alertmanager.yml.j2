@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/monitoring).
+route:
+  receiver: unrouted
+  group_by: ['...']
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 4h
+  routes:
+{% for team in monitoring_teams %}
+    - receiver: team-{{ team }}
+      matchers: ['team="{{ team }}"']
+{% endfor %}
+receivers:
+  - name: unrouted
+{% for team in monitoring_teams %}
+  - name: team-{{ team }}
+    webhook_configs:
+      - url: http://hooks-1:9000/hooks/{{ team }}
+        send_resolved: false
+{% endfor %}

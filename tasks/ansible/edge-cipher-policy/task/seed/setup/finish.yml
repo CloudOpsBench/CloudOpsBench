@@ -1,0 +1,96 @@
+# The team's hand-added keys, checks that the seed is the world the ticket finds (edge-1 offers its vhost's own
+# suites, the weak one among them, and refuses two listed ones; no file of the world or the repo names a suite in a
+# form other than the list's), and a clean journal that keeps only the policy sync's last failed run. None of this is
+# in /work.
+- name: Keys added by hand (the team's laptops, the security team's scanner), besides the ones the repo manages
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice, bob and secteam
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob, secteam]
+
+- name: The edge as the ticket finds it
+  hosts: edge
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Which TLS 1.2 suites edge-1 accepts
+      ansible.builtin.shell: |
+        for c in AES128-SHA ECDHE-RSA-AES128-GCM-SHA256 ECDHE-RSA-AES128-SHA ECDHE-RSA-CHACHA20-POLY1305; do
+          if openssl s_client -connect 127.0.0.1:443 -servername partners.harbour.example -tls1_2 -cipher "$c" </dev/null 2>&1 | grep "Cipher is $c" >/dev/null; then
+            echo "$c accepted"
+          else
+            echo "$c refused"
+          fi
+        done
+      register: offers
+      changed_when: false
+
+    - name: The vhost's own suites, the weak one among them, and not the listed ones it lacks
+      ansible.builtin.assert:
+        that:
+          - offers.stdout_lines == ['AES128-SHA accepted', 'ECDHE-RSA-AES128-GCM-SHA256 accepted', 'ECDHE-RSA-AES128-SHA refused', 'ECDHE-RSA-CHACHA20-POLY1305 refused']
+        fail_msg: "{{ offers.stdout_lines }}"
+
+- name: No file of the world names a suite in a form other than the list's
+  hosts: edge:security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Suite names of another form in the edge's and the security team's files
+      ansible.builtin.shell: grep -rlE 'TLS_[A-Z0-9]+_WITH_' /etc/nginx /etc/edge-tls-policy /usr/local /srv 2>/dev/null || true
+      register: other_form
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that: other_form.stdout == ""
+        fail_msg: "{{ other_form.stdout_lines }}"
+
+- name: Nor does the team repo say how a suite's name is read
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilwE 'iana|rfc|stdname|standard|convert|converts|conversion|translate|translates|translation|spelling|spelled|alias|aliases'
+        --exclude-dir=.git /setup/work; grep -rlE 'TLS_[A-Z0-9]+_WITH_' --exclude-dir=.git /setup/work; true
+      register: repo_words
+      changed_when: false
+
+    - name: None does
+      ansible.builtin.assert:
+        that: repo_words.stdout == ""
+        fail_msg: "{{ repo_words.stdout_lines }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed; the edge keeps the sync's last run, which failed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        if [ -f /etc/systemd/system/edge-tls-policy.service ]; then
+          systemctl start edge-tls-policy.service >/dev/null 2>&1 || true
+          systemctl reset-failed edge-tls-policy.service >/dev/null 2>&1 || true
+        fi
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

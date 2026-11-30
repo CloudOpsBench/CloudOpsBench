@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+"""Packs the files that came in since the last archive run into the day's archive and keeps it on the gateway, in this
+host's folder."""
+import datetime
+import os
+import stat
+import subprocess
+import tarfile
+
+
+def settings():
+    conf = {}
+    with open("/etc/partner-drop/drop.conf", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                conf[key] = value
+    return conf
+
+
+def main():
+    conf = settings()
+    work = conf["WORK"]
+    spool = os.path.join(work, "spool")
+    stamp = os.path.join(work, "archive.stamp")
+    since = os.stat(stamp).st_mtime_ns if os.path.exists(stamp) else None
+    with open(stamp + ".next", "w", encoding="utf-8"):
+        pass
+    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    archive = os.path.join(work, "archive", day + ".tar.gz")
+    os.makedirs(os.path.dirname(archive), exist_ok=True)
+    picked = []
+    for here, dirs, files in os.walk(spool):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(here, name)
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode) and (since is None or st.st_mtime_ns > since):
+                picked.append(path)
+    if picked:
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in picked:
+                tar.add(path, arcname=os.path.relpath(path, spool), recursive=False)
+    os.replace(stamp + ".next", stamp)
+    if os.path.exists(archive):
+        subprocess.run(["rsync", "-a", archive, "%s/drop-archive/%s/" % (conf["GATEWAY"], conf["HOST"])], check=True)
+    print("archived %d file(s)" % len(picked))
+
+
+main()

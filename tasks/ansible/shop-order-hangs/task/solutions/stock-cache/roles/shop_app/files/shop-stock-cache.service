@@ -1,0 +1,16 @@
+[Unit]
+Description=The shop's proxy for its calls to the stock service, keeping every answer (SHOP-3188)
+After=network-online.target
+Wants=network-online.target
+Before=shop-app.service
+
+[Service]
+User=shop
+Group=shop
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I /usr/local/lib/shop-app/stock_cache.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

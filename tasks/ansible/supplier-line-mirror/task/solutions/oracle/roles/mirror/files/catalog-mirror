@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+# Keeps /srv/catalog the same as Varga's module: copies what is new or changed, then removes only what the module no
+# longer lists, and nothing below a folder the daemon could not list (it says nothing about what is inside).
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+URL = "rsync://supplier-1/catalog/"
+DEST = "/srv/catalog"
+DONE = (0, 23, 24)
+
+
+def rsync(*args):
+    return subprocess.run(["rsync", "--timeout=60", *args], capture_output=True, text=True)
+
+
+copy = rsync("-rlt", "--chmod=D755,F644", URL, DEST + "/")
+if copy.returncode not in DONE:
+    sys.exit("copy failed (%d): %s" % (copy.returncode, copy.stderr.strip()[-300:]))
+
+listing = rsync("-r", "--list-only", URL)
+if listing.returncode not in DONE:
+    sys.exit("listing failed (%d): %s" % (listing.returncode, listing.stderr.strip()[-300:]))
+listed = set()
+for row in listing.stdout.splitlines():
+    fields = row.split(None, 4)
+    if len(fields) == 5 and fields[4] != ".":
+        listed.add(fields[4])
+if "index.json" not in listed:
+    sys.exit("the listing holds no index.json: nothing is removed")
+unlisted = [m.group(1) for m in re.finditer(r'opendir "([^"]+)"', listing.stderr)]
+
+for top, folders, names in os.walk(DEST):
+    for name in sorted(folders + names):
+        path = os.path.join(top, name)
+        rel = os.path.relpath(path, DEST)
+        if rel in listed or any(rel.startswith(u + "/") for u in unlisted):
+            continue
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+            folders.remove(name)
+        else:
+            os.unlink(path)

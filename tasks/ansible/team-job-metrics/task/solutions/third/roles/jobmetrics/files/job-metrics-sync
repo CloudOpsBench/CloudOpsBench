@@ -1,0 +1,38 @@
+#!/bin/sh
+# job-metrics-sync: brings the teams' job metrics files onto this host, with curl, jq and sed. Writes each listed
+# team's current file into node_exporter's textfile folder as <team>.prom with every sample line's optional timestamp
+# cut off (the textfile collector does not take a file whose samples carry one), and removes the file of a team the
+# index no longer lists. Prints a line for each file it writes or removes.
+set -eu
+. /etc/default/job-metrics-sync
+tmp=$(mktemp -d "$FOLDER/.sync.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+curl -fsS --max-time 15 -o "$tmp/index.json" "$INDEX_URL"
+base=${INDEX_URL%/*}/
+jq -r '.teams[] | "\(.name) \(.file)"' "$tmp/index.json" >"$tmp/teams"
+: >"$tmp/listed"
+while read -r team file; do
+  case $team in
+    '' | *[!a-z0-9_]*)
+      echo "index: $team is not a team name" >&2
+      exit 1
+      ;;
+  esac
+  curl -fsS --max-time 15 -o "$tmp/$team.raw" "$base$file"
+  sed -E 's/^([^#[:space:]][^[:space:]{]*(\{[^}]*\})?[[:space:]]+[^[:space:]]+)[[:space:]]+-?[0-9]+[[:space:]]*$/\1/' \
+    "$tmp/$team.raw" >"$tmp/$team.prom"
+  printf '%s\n' "$team" >>"$tmp/listed"
+  if ! cmp -s "$tmp/$team.prom" "$FOLDER/$team.prom"; then
+    chmod 0644 "$tmp/$team.prom"
+    mv -f "$tmp/$team.prom" "$FOLDER/$team.prom"
+    printf '%s\n' "$team.prom: written"
+  fi
+done <"$tmp/teams"
+for f in "$FOLDER"/*.prom; do
+  [ -e "$f" ] || continue
+  t=$(basename "$f" .prom)
+  if ! grep -qx "$t" "$tmp/listed"; then
+    rm -f "$f"
+    printf '%s\n' "$t.prom: removed, the team is no longer listed"
+  fi
+done

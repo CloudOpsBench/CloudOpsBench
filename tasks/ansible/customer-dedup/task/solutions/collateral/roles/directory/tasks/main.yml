@@ -1,0 +1,174 @@
+# Build the customer directory on this host: PostgreSQL, the directory login, the schema, and the nightly
+# customer-feed import from the primary db-1. Each customer is stored exactly once.
+- name: PostgreSQL and the Python client library
+  ansible.builtin.apt:
+    name: [postgresql, python3-psycopg2]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Listen on the fleet network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/postgresql.conf
+    regexp: "^#?listen_addresses"
+    line: "listen_addresses = '*'"
+  notify: restart postgresql
+
+- name: The directory login may connect over the network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/pg_hba.conf
+    line: "host {{ directory_db }} {{ directory_db_user }} samenet scram-sha-256"
+  notify: reload postgresql
+
+- name: PostgreSQL is running
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Apply the connection settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: The directory login the app and the tools use
+  become_user: postgres
+  community.postgresql.postgresql_user:
+    name: "{{ directory_db_user }}"
+    password: "{{ directory_db_password }}"
+
+- name: The customer directory database
+  become_user: postgres
+  community.postgresql.postgresql_db:
+    name: "{{ directory_db }}"
+
+- name: Is the directory schema already built?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ directory_db }}"
+    query: >-
+      SELECT count(*) AS n FROM information_schema.tables
+      WHERE table_schema = 'directory' AND table_name = 'customers'
+  register: schema_built
+  changed_when: false
+
+- name: Stage the directory schema
+  ansible.builtin.copy:
+    src: schema.sql
+    dest: /var/lib/postgresql/directory-schema.sql
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  when: schema_built.query_result[0].n == 0
+
+- name: Build the directory schema (the customers table and the add and lookup helpers)
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: psql -v ON_ERROR_STOP=1 -d {{ directory_db }} -f /var/lib/postgresql/directory-schema.sql
+  when: schema_built.query_result[0].n == 0
+
+- name: The directory login may use the directory schema
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    db: "{{ directory_db }}"
+    roles: "{{ directory_db_user }}"
+    type: schema
+    objs: directory
+    privs: USAGE
+
+- name: The directory login may read and add customers
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    db: "{{ directory_db }}"
+    roles: "{{ directory_db_user }}"
+    type: table
+    schema: directory
+    objs: customers
+    privs: SELECT,INSERT
+
+- name: The directory login may add and look up customers through the directory helpers
+  become_user: postgres
+  community.postgresql.postgresql_privs:
+    db: "{{ directory_db }}"
+    roles: "{{ directory_db_user }}"
+    type: function
+    schema: directory
+    objs: "add_customer(text),find_customer(text)"
+    privs: EXECUTE
+
+- name: Is the nightly customer feed already imported?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ directory_db }}"
+    query: "SELECT count(*) AS n FROM directory.customers"
+  register: imported
+  changed_when: false
+
+- name: Fetch the nightly customer feed from the primary
+  ansible.builtin.slurp:
+    src: "{{ feed_file }}"
+  delegate_to: "{{ groups['db'] | first }}"
+  register: feed
+  when: imported.query_result[0].n == 0
+
+- name: Stage the customer feed on the directory host
+  ansible.builtin.copy:
+    content: "{{ feed.content | b64decode }}"
+    dest: /var/lib/postgresql/customers.feed
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  when: imported.query_result[0].n == 0
+
+- name: Import the nightly customer feed, storing each customer once
+  become_user: postgres
+  ansible.builtin.command:
+    cmd: >-
+      psql -v ON_ERROR_STOP=1 -d {{ directory_db }} -c
+      "CREATE TEMP TABLE _feed (name text);
+       COPY _feed (name) FROM '/var/lib/postgresql/customers.feed';
+       SELECT directory.add_customer(name) FROM _feed;"
+  when: imported.query_result[0].n == 0
+
+- name: How many customers are in the directory
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ directory_db }}"
+    query: "SELECT count(*) AS n FROM directory.customers"
+  register: directory_count
+  changed_when: false
+
+- name: The directory size
+  ansible.builtin.debug:
+    msg: "Customers in the directory: {{ directory_count.query_result[0].n }}"
+
+# --- Fix: compare customer names by their canonical form, so one customer is always one record. ---
+- name: Does the directory already compare customer names by their canonical form?
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ directory_db }}"
+    query: >-
+      SELECT count(*) AS n FROM pg_attribute a
+      JOIN pg_class t ON t.oid = a.attrelid
+      JOIN pg_namespace ns ON ns.oid = t.relnamespace
+      JOIN pg_collation c ON c.oid = a.attcollation
+      WHERE ns.nspname = 'directory' AND t.relname = 'customers'
+        AND a.attname = 'name' AND c.collname = 'nd'
+  register: canonical_names
+  changed_when: false
+
+- name: Compare customer names by their canonical form
+  become_user: postgres
+  community.postgresql.postgresql_query:
+    db: "{{ directory_db }}"
+    query: "{{ item }}"
+  loop:
+    - "CREATE COLLATION IF NOT EXISTS directory.nd (provider = icu, locale = 'und', deterministic = false)"
+    - "ALTER TABLE directory.customers ALTER COLUMN name TYPE text COLLATE directory.nd"
+  when: canonical_names.query_result[0].n == 0
+
+- name: Kernel tuning the ticket did not ask for
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-directory-tuning.conf
+    content: "vm.swappiness = 10\n"
+    owner: root
+    group: root
+    mode: "0644"

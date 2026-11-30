@@ -1,0 +1,8 @@
+[Unit]
+Description=Render the sre alias's members from the people team's list
+
+[Service]
+Type=oneshot
+# The people team's sync writes a temporary file and renames it; render once it is in place.
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/local/sbin/people-group-render

@@ -1,0 +1,47 @@
+# node_exporter on a host, from the mirror, and the folder its textfile collector reads.
+- name: node_exporter
+  ansible.builtin.apt:
+    name: prometheus-node-exporter
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The folder the textfile collector reads
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: node_exporter runs
+  ansible.builtin.service:
+    name: prometheus-node-exporter
+    state: started
+    enabled: true
+
+- name: node_exporter's unit drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-node-exporter.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: node_exporter comes back on its own if it stops
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/prometheus-node-exporter.service.d/10-restart.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Restart=always
+      RestartSec=5s
+  register: node_exporter_dropin
+
+- name: systemd reads node_exporter's drop-in
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: node_exporter_dropin is changed

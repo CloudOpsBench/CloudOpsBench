@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""Follows relay-1's mail log and puts on the suppression list each address Postfix bounced for good, exactly as the
+shop sent to it, unless the provider said the mailbox is full or over its limit (dsn 5.2.x)."""
+
+import fcntl
+import json
+import os
+import re
+import time
+
+LOG = "/var/log/mail.log"
+LIST = "/var/lib/shop-mail/suppressed.txt"
+STATE = "/var/lib/bounce-watch/offset.json"
+BOUNCED = re.compile(r" to=<([^>]*)>,(?: orig_to=<([^>]*)>,)?.* dsn=5\.(\d+)\.\d+, status=bounced ")
+
+
+def load():
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save(state):
+    with open(STATE + ".new", "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    os.replace(STATE + ".new", STATE)
+
+
+def add(addresses):
+    if not addresses:
+        return
+    with open(LIST, "r+b") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        data = fh.read()
+        have = set(data.splitlines())
+        new = []
+        for address in addresses:
+            line = address.encode("utf-8")
+            if line not in have:
+                have.add(line)
+                new.append(line)
+        if new:
+            prefix = b"\n" if data and not data.endswith(b"\n") else b""
+            fh.write(prefix + b"\n".join(new) + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
+
+def main():
+    state = load()
+    while True:
+        try:
+            st = os.stat(LOG)
+        except FileNotFoundError:
+            time.sleep(2)
+            continue
+        if [state.get("dev"), state.get("ino")] != [st.st_dev, st.st_ino] or state.get("offset", 0) > st.st_size:
+            state = {"dev": st.st_dev, "ino": st.st_ino, "offset": 0}
+        if st.st_size > state["offset"]:
+            with open(LOG, "rb") as fh:
+                fh.seek(state["offset"])
+                data = fh.read()
+            whole = data[: data.rfind(b"\n") + 1]
+            found = []
+            for line in whole.decode("utf-8", "replace").splitlines():
+                match = BOUNCED.search(line)
+                if match and match[3] != "2":
+                    found.append(match[2] or match[1])
+            add(found)
+            state["offset"] += len(whole)
+            save(state)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

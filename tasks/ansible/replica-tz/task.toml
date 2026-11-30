@@ -1,0 +1,12 @@
+[task]
+name = "replica-tz"
+description = "Give reporting its own MariaDB replicas of the shop database, on db-2 and on any new host in db_replica"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The shop writes its orders to MariaDB on db-1, and finance's daily sales report runs there too. Through site.yml, every host in db_replica (db-2, plus a new host the grader adds) must replicate the shop database from db-1 within 5 s, hold exactly db-1's orders, every column equal, including the orders the monitor places through lb-1 while site.yml runs, and let the audit login read it, while db-1 keeps serving, stores new orders as it did before, and site.yml never restarts its MariaDB. Graded on the hosts as left, then on hosts rebuilt from the seed plus a fresh replica host over two runs.\n"
+hosts = ["lb-1", "web-1", "web-2", "db-1", "db-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

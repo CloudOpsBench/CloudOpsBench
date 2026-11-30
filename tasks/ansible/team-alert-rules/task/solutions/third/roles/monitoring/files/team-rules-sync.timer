@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Run team-rules-sync every 20 seconds
+
+[Timer]
+OnActiveSec=20s
+OnUnitActiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

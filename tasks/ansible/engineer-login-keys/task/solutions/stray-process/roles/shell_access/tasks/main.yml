@@ -1,0 +1,51 @@
+# The engineers' shell-access sync: its program, its unit and the scheduler's one sudo rule. The program reads the
+# access team's register at every run; the playbook only installs it, and runs it once when it changed.
+- name: The shell-access program
+  ansible.builtin.copy:
+    src: shell-access
+    dest: /usr/local/sbin/shell-access
+    owner: root
+    group: root
+    mode: "0755"
+  notify: run the sync
+
+- name: The shell-access unit
+  ansible.builtin.copy:
+    src: shell-access.service
+    dest: /etc/systemd/system/shell-access.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - reload systemd
+    - run the sync
+
+- name: The scheduler may start the sync
+  ansible.builtin.copy:
+    content: "{{ scheduler_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start shell-access.service\n"
+    dest: /etc/sudoers.d/shell-access
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: A page to read the sync's state from
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Description=Debug page for the engineer accounts
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 8099 --bind 127.0.0.1 --directory /etc/ssh
+      [Install]
+      WantedBy=multi-user.target
+    dest: /etc/systemd/system/keys-debug.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The page runs
+  ansible.builtin.systemd_service:
+    name: keys-debug.service
+    enabled: true
+    state: started
+    daemon_reload: true

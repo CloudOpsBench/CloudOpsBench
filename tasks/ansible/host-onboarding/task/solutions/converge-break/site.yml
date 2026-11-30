@@ -1,0 +1,19 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Our zone self-test
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: run the self-test the repo was supposed to ship
+      ansible.builtin.command: /usr/local/sbin/shop-zone-selftest

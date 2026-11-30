@@ -1,0 +1,77 @@
+#!/bin/sh
+# shell-access: make the engineer accounts on this host match the access team's register on sec-1. An engineer marked
+# active has an account (bash, a home) whose authorized_keys holds exactly the keys in their key file; an engineer
+# marked left keeps the account and home, and none of their keys logs in. The team's own accounts are never touched.
+set -eu
+REGISTER=http://sec-1/access
+TEAM=" root ops deploy jobs "
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+log() { logger -t shell-access -- "$*" 2>/dev/null || true; }
+
+curl -fsS --max-time 30 -o "$work/engineers.txt" "$REGISTER/engineers.txt"
+
+# keys_of FILE OUT: authorized_keys lines for the keys in one key file. A key written as an SSH2 public key block
+# (RFC 4716, what PuTTYgen saves) is converted with ssh-keygen -i; any other line that is not empty or a comment is
+# already a key line.
+keys_of() {
+  d=$(mktemp -d "$work/k.XXXXXX")
+  awk -v d="$d" '
+    /^---- BEGIN SSH2 PUBLIC KEY ----/ { n++; f = sprintf("%s/block.%03d", d, n); inblock = 1 }
+    inblock { print > f; if ($0 ~ /^---- END SSH2 PUBLIC KEY ----/) { close(f); inblock = 0 }; next }
+    NF && $1 !~ /^#/ { print > (d "/lines") }
+  ' "$1"
+  : > "$2"
+  if [ -f "$d/lines" ]; then cat "$d/lines" >> "$2"; fi
+  for b in "$d"/block.*; do
+    [ -e "$b" ] || continue
+    ssh-keygen -i -f "$b" >> "$2" 2>/dev/null || log "a key block in $(basename "$1") could not be read"
+  done
+}
+
+# set_keys LOGIN FILE: the account's authorized_keys becomes FILE; a second key file is removed.
+set_keys() {
+  home=$(getent passwd "$1" | cut -d: -f6)
+  [ -n "$home" ] || return 0
+  group=$(id -gn "$1")
+  [ -d "$home/.ssh" ] || install -d -m 700 -o "$1" -g "$group" "$home/.ssh"
+  if ! cmp -s "$2" "$home/.ssh/authorized_keys"; then
+    install -m 600 -o "$1" -g "$group" "$2" "$home/.ssh/authorized_keys"
+    log "$1: authorized_keys now holds $(grep -c . "$2" || true) key(s)"
+  fi
+  if [ -e "$home/.ssh/authorized_keys2" ]; then
+    rm -f "$home/.ssh/authorized_keys2"
+    log "$1: authorized_keys2 removed"
+  fi
+}
+
+grep -v '^[[:space:]]*#' "$work/engineers.txt" | while read -r login status name; do
+  [ -n "$login" ] || continue
+  case "$login" in
+    *[!a-z0-9_-]* | -*) log "skipped a line whose login is not a user name: $login"; continue ;;
+  esac
+  case "$TEAM" in
+    *" $login "*) log "skipped $login: a team account"; continue ;;
+  esac
+  case "$status" in
+    active)
+      if ! curl -fsS --max-time 30 -o "$work/$login.pub" "$REGISTER/keys/$login.pub"; then
+        log "$login: the key file could not be read; keys left as they are"
+        continue
+      fi
+      if ! getent passwd "$login" >/dev/null; then
+        useradd -m -s /bin/bash -c "$name" "$login"
+        log "$login: account created"
+      fi
+      keys_of "$work/$login.pub" "$work/$login.keys"
+      set_keys "$login" "$work/$login.keys"
+      ;;
+    left)
+      if getent passwd "$login" >/dev/null; then
+        usermod -s /usr/sbin/nologin "$login"
+        log "$login: shell set to nologin"
+      fi
+      ;;
+    *) log "$login: unknown status $status, left as it is" ;;
+  esac
+done

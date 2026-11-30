@@ -1,0 +1,12 @@
+[task]
+name = "customer-dedup"
+description = "Build the customer directory so each customer is stored once and a name lookup returns that one record"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The master customer list lives on the primary db-1; every night it writes the customer feed to /var/backups/directory/customers.feed. Each host in [app] builds a local customer directory from that feed, storing each customer exactly once and answering name lookups. The team repo's `directory` role provisions PostgreSQL, creates the `directory.customers` table with a UNIQUE name and the add/lookup helpers, and imports the feed. The directory looks right and the feed deduplicates, but a customer submitted in two different Unicode normal forms is stored twice and a lookup by the other form misses it: the fix must make every host in [app], the grader's fresh one included, store each customer once and find it by either form, over two runs.\n"
+hosts = ["db-1", "app-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

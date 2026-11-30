@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/edge). The partner API, {{ partner_api_name }}, served from {{ partner_api_backend }}.
+# The TLS 1.2 suites come from the security team's policy (/etc/nginx/conf.d/partner-tls.conf, written by
+# edge-tls-policy); TLS 1.3 keeps OpenSSL's defaults.
+server {
+    listen 443 ssl;
+    server_name {{ partner_api_name }};
+
+    ssl_certificate     /etc/nginx/tls/partners.crt;
+    ssl_certificate_key /etc/nginx/tls/partners.key;
+    ssl_ciphers ECDHE+AESGCM:ECDHE+AES:!aNULL;
+
+    location / {
+        proxy_pass http://{{ partner_api_backend }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

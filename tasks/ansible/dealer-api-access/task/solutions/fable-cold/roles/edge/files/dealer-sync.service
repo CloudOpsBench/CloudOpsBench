@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/edge).
+[Unit]
+Description=Sync the dealer register into the edge access list
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dealer-sync
+TimeoutStartSec=180
+NoNewPrivileges=yes

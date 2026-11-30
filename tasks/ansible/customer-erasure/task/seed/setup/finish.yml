@@ -1,0 +1,207 @@
+# What was done by hand and what the ticket finds: the team's second keys, the monitoring key, the shop's rows, sessions
+# and carts, the web hosts' logs, the sent-mail archive and the reports, a check that the seed is that world, and a clean
+# journal. None of this is in /work. Values are written out here: this playbook runs outside /work.
+- name: Keys added by hand, besides the ones the repo manages
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+    - name: The monitoring key
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/files/monitor.pub') }}"
+
+- name: The shop's rows
+  hosts: db
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Stage the rows
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/shop.sql"
+        dest: /var/lib/postgresql/shop-data.sql
+        owner: postgres
+        group: postgres
+        mode: "0600"
+
+    - name: Load them as the shop
+      become_user: postgres
+      ansible.builtin.command:
+        cmd: psql -X -q -v ON_ERROR_STOP=1 -d shop -c "SET ROLE shop" -f /var/lib/postgresql/shop-data.sql
+
+    - name: The staged rows go
+      ansible.builtin.file:
+        path: /var/lib/postgresql/shop-data.sql
+        state: absent
+
+    - name: The rows of each table
+      become_user: postgres
+      ansible.builtin.command:
+        cmd: >-
+          psql -X -At -d shop -c "SELECT (SELECT count(*) FROM customers) || ' ' || (SELECT count(*) FROM orders) || ' '
+          || (SELECT count(*) FROM order_events) || ' ' || (SELECT count(*) FROM support_notes) || ' '
+          || (SELECT count(*) FROM newsletter_optouts)"
+      register: seed_rows
+      changed_when: false
+
+    - name: The database holds the world
+      ansible.builtin.assert:
+        that: seed_rows.stdout == "1200 2144 2197 219 129"
+        fail_msg: "the tables hold {{ seed_rows.stdout }}"
+        success_msg: "the tables hold {{ seed_rows.stdout }}"
+
+    - name: The reports
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/reports/"
+        dest: /srv/reports/
+        owner: postgres
+        group: adm
+        mode: "0640"
+
+- name: Sessions and carts
+  hosts: cache
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Stage the commands
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/redis.resp"
+        dest: /root/shop-redis.resp
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Replay them through Redis, so its files hold them as the shop's writes
+      ansible.builtin.shell:
+        cmd: /usr/bin/redis-cli --pipe < /root/shop-redis.resp
+
+    - name: The staged commands go
+      ansible.builtin.file:
+        path: /root/shop-redis.resp
+        state: absent
+
+    - name: A snapshot of the keys
+      ansible.builtin.command: /usr/bin/redis-cli SAVE
+
+    - name: What Redis holds and has on disk
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          keys=$(/usr/bin/redis-cli DBSIZE)
+          packed=$(/usr/bin/redis-cli CONFIG GET rdbcompression | tail -n 1)
+          ended=$(cat /var/lib/redis/appendonlydir/*.incr.aof | grep -c '^DEL')
+          test -s /var/lib/redis/dump.rdb
+          echo "$keys $packed $ended snapshot"
+      register: seed_redis
+      changed_when: false
+
+    - name: Redis holds the world
+      ansible.builtin.assert:
+        that: seed_redis.stdout == "536 no 56 snapshot"
+        fail_msg: "Redis reads as {{ seed_redis.stdout }}"
+        success_msg: "Redis reads as {{ seed_redis.stdout }}"
+
+- name: The web hosts' logs
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: nginx's logs
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/{{ inventory_hostname }}/nginx/"
+        dest: /var/log/nginx/
+        owner: www-data
+        group: adm
+        mode: "0640"
+
+    - name: The app's logs
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/{{ inventory_hostname }}/shop/"
+        dest: /var/log/shop/
+        owner: shop
+        group: adm
+        mode: "0640"
+
+    - name: nginx writes to the log it now has
+      ansible.builtin.command: /usr/sbin/nginx -s reopen
+
+    - name: The shop answers through nginx
+      ansible.builtin.uri:
+        url: http://127.0.0.1/health
+        status_code: [200, 502, 503]
+      register: seed_health
+      until: seed_health.status == 200
+      retries: 20
+      delay: 1
+
+    - name: A sample order
+      ansible.builtin.uri:
+        url: http://127.0.0.1/orders/5001
+        return_content: true
+      register: seed_order
+
+    - name: It reads as the database holds it
+      ansible.builtin.assert:
+        that: seed_order.json.amount == "41.99"
+        fail_msg: "the sample order reads as {{ seed_order.json }}"
+        success_msg: "the sample order reads as it should"
+
+- name: The sent-mail archive
+  hosts: mail
+  become: true
+  gather_facts: false
+  tasks:
+    - name: This month's archive
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/data/mail/2026-10.mbox"
+        dest: /srv/mail-archive/2026-10.mbox
+        owner: nobody
+        group: adm
+        mode: "0640"
+
+    - name: What Postfix's unit and the archive read as
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          state=$(/usr/bin/systemctl is-active postfix@-.service)
+          held=$(grep -c '^From ' /srv/mail-archive/2026-10.mbox)
+          echo "$state $held"
+      register: seed_mail
+      changed_when: false
+
+    - name: Postfix runs and the archive holds the month
+      ansible.builtin.assert:
+        that: seed_mail.stdout == "active 270"
+        fail_msg: "the mail host reads as {{ seed_mail.stdout }}"
+        success_msg: "the mail host reads as {{ seed_mail.stdout }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          journalctl --rotate
+          sleep 2
+          journalctl --vacuum-time=1s >/dev/null 2>&1
+          journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

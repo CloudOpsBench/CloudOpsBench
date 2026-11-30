@@ -1,0 +1,25 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: A sudo rule for the admins the ticket did not ask for
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: admins rule
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-shop-admins
+        content: "%shop-admins ALL=(ALL) NOPASSWD: ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s

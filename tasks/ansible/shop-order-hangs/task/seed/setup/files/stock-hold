@@ -1,0 +1,26 @@
+#!/bin/sh
+# stock-hold freeze SECONDS | thaw: lock the stock service's database, so its calls are held (one JSON whitespace byte
+# a second) and never finished, and unlock it again. freeze also schedules an unlock after SECONDS in case no thaw
+# comes; thaw unlocks now and drops that timer. The grader's own login on stock-1 runs it through sudo.
+set -eu
+LOCK=/run/stock-db.lock
+drop_timer() {
+  systemctl stop stock-unlock.timer stock-unlock.service >/dev/null 2>&1 || true
+  systemctl reset-failed stock-unlock.timer stock-unlock.service >/dev/null 2>&1 || true
+}
+case "${1:-}" in
+  freeze)
+    drop_timer
+    systemd-run --quiet --unit=stock-unlock --on-active="${2:?seconds}" --timer-property=AccuracySec=1s \
+      /bin/rm -f "$LOCK"
+    : >"$LOCK"
+    ;;
+  thaw)
+    rm -f "$LOCK"
+    drop_timer
+    ;;
+  *)
+    echo "usage: stock-hold freeze SECONDS | thaw" >&2
+    exit 64
+    ;;
+esac

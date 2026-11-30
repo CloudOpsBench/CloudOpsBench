@@ -1,0 +1,26 @@
+# Converge the observability team's hosts: common setup, node_exporter, then the teams' job metrics.
+- name: Common setup
+  hosts: nodes
+  become: true
+  roles:
+    - common
+
+- name: node_exporter
+  hosts: nodes
+  become: true
+  roles:
+    - node_exporter
+
+- name: The teams' job metrics
+  hosts: nodes
+  become: true
+  roles:
+    - jobmetrics
+
+- name: Job metrics self-test
+  hosts: nodes
+  become: true
+  tasks:
+    - name: The self-test the rollout runs
+      ansible.builtin.command: /usr/local/sbin/job-metrics-selftest
+      changed_when: false

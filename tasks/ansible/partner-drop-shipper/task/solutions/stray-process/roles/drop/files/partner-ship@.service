@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/drop).
+[Unit]
+Description=Ship new export files to partner %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=drop
+Group=drop
+ExecStart=/usr/local/sbin/partner-ship %i

@@ -1,0 +1,23 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Make a newly onboarded name come up by re-tuning the resolvers at runtime
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: cap the negative cache so a stale denial clears within a second
+      ansible.builtin.command: "/usr/sbin/unbound-control set_option cache-max-negative-ttl: 1"
+      changed_when: false
+    - name: cap the record cache too
+      ansible.builtin.command: "/usr/sbin/unbound-control set_option cache-max-ttl: 1"
+      changed_when: false

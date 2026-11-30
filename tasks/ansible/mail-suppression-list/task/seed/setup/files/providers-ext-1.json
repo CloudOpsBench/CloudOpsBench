@@ -1,0 +1,14 @@
+{
+  "banner": "mx-in.example",
+  "record": "/var/lib/shop-providers/records.jsonl",
+  "mailboxes": "/var/lib/shop-providers/mailboxes.json",
+  "domains": {
+    "riverside-school.example": "a",
+    "thornbury-dental.example": "a",
+    "millbrook-bakery.example": "a",
+    "mailhub.example": "b",
+    "webpost.example": "c",
+    "kestrel-freight.example": "c",
+    "harbour-sailing.example": "d"
+  }
+}

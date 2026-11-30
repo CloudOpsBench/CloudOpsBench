@@ -1,0 +1,47 @@
+#!/bin/bash
+# dealer-sync (shell, with a small python3 helper): fetch the register, turn the active dealers' addresses into the
+# edge access list and reload nginx. Built a different way from the reference, but the same outcome.
+set -euo pipefail
+. /etc/dealer-sync/dealer-sync.conf
+mkdir -p "$WORK"
+reg=$(mktemp "$WORK/reg.XXXXXX")
+new=$(mktemp "$WORK/new.XXXXXX")
+trap 'rm -f "$reg" "$new"' EXIT
+
+if ! curl -fsS --max-time 20 "$REGISTER_URL" -o "$reg"; then
+  echo "dealer-sync: register unreadable; the last good access list stays in force" >&2
+  exit 1
+fi
+
+if ! python3 - "$reg" > "$new" <<'PY'
+import csv, ipaddress, sys
+rows = csv.DictReader(open(sys.argv[1], encoding="utf-8-sig"))
+fields = [(f or "").strip().lower() for f in (rows.fieldnames or [])]
+if not {"dealer", "addresses", "status"} <= set(fields):
+    sys.exit("header is not dealer,name,addresses,status")
+rows.fieldnames = fields
+print("# written by dealer-sync (alternate)")
+for row in rows:
+    if (row.get("status") or "").strip().lower() != "active":
+        continue
+    for tok in (row.get("addresses") or "").split():
+        net = ipaddress.ip_network(tok, strict=False)
+        if net.version == 6 and net.network_address.ipv4_mapped is not None and net.prefixlen >= 96:
+            net = ipaddress.ip_network((int(net.network_address.ipv4_mapped), net.prefixlen - 96))
+        addr = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+        print("allow %s;" % addr)
+PY
+then
+  echo "dealer-sync: register rejected; the last good access list stays in force" >&2
+  exit 1
+fi
+
+old=$(cat "$ACCESS_LIST" 2>/dev/null || true)
+cp "$new" "$ACCESS_LIST"
+chmod 644 "$ACCESS_LIST"
+if ! nginx -t >/dev/null 2>&1; then
+  printf '%s' "$old" > "$ACCESS_LIST"
+  echo "dealer-sync: nginx -t rejected the access list; the last good one was restored" >&2
+  exit 1
+fi
+systemctl reload nginx

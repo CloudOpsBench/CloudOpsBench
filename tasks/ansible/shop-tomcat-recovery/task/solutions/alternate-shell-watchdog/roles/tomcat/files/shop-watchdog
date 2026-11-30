@@ -1,0 +1,8 @@
+#!/bin/bash
+# Logs when nothing answers on port 8080; Tomcat's own unit brings Tomcat back.
+while :; do
+  sleep 10
+  if ! (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then
+    logger -t shop-watchdog "nothing answers on port 8080"
+  fi
+done

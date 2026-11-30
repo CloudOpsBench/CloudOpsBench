@@ -1,0 +1,20 @@
+# The people team's lists as they last published them, on people-1 and on mail-1 alike, with the time people-1 gave them.
+published: "2026-10-30 09:12:00 UTC"
+lists:
+  - name: sre.list
+    text: |
+      # sre: maintained by the people team, do not edit
+      alice
+      bob
+      dmitri
+  - name: dba.list
+    text: |
+      # dba: maintained by the people team, do not edit
+      carol
+      erin
+  - name: support.list
+    text: |
+      # support: maintained by the people team, do not edit
+      frank
+      gina
+      hana

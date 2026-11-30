@@ -1,0 +1,41 @@
+{
+ "apps": {
+  "catalog": {
+   "port": 8101,
+   "prefix": "/catalog/",
+   "pages": {
+    "list": [
+     [
+      "Cache-Control",
+      "public, max-age=300"
+     ]
+    ],
+    "item": [
+     [
+      "Cache-Control",
+      "public, max-age=60"
+     ]
+    ]
+   }
+  },
+  "search": {
+   "port": 8102,
+   "prefix": "/search/",
+   "pages": {
+    "results": [
+     [
+      "Cache-Control",
+      "max-age=0"
+     ]
+    ]
+   }
+  },
+  "help": {
+   "port": 8103,
+   "prefix": "/help/",
+   "pages": {
+    "article": []
+   }
+  }
+ }
+}

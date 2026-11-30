@@ -1,0 +1,62 @@
+# Hand-made state from before the directory repo managed these hosts: PostgreSQL the data team installed on the
+# primary and the directory host, the primary's master customer list, and last night's feed export. None of this is
+# in /work; the agent cannot see how the master list was built.
+- name: PostgreSQL on the primary and the directory hosts, installed by the data team
+  hosts: db:app
+  become: true
+  tasks:
+    - name: PostgreSQL, the Python client library and acl
+      # acl provides setfacl, which Ansible needs to hand a temp file to an unprivileged become_user (postgres)
+      # before the common role installs it; without it the become falls back to an invalid chmod and fails.
+      ansible.builtin.apt:
+        name: [postgresql, python3-psycopg2, acl]
+        state: present
+        update_cache: true
+
+    - name: PostgreSQL is running
+      ansible.builtin.service:
+        name: postgresql
+        state: started
+        enabled: true
+
+- name: The master customer list on the primary and last night's feed export
+  hosts: db
+  become: true
+  tasks:
+    - name: The directory database
+      become_user: postgres
+      community.postgresql.postgresql_db:
+        name: appdir
+
+    - name: Seed SQL
+      ansible.builtin.copy:
+        src: data/feed-customers.sql
+        dest: /var/tmp/feed-customers.sql
+        owner: postgres
+        group: postgres
+        mode: "0600"
+
+    - name: Load the master customer list
+      become_user: postgres
+      ansible.builtin.command: psql -v ON_ERROR_STOP=1 -d appdir -f /var/tmp/feed-customers.sql
+
+    - name: Remove the load file
+      ansible.builtin.file:
+        path: /var/tmp/feed-customers.sql
+        state: absent
+
+    - name: The nightly feed directory
+      ansible.builtin.file:
+        path: /var/backups/directory
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0750"
+
+    - name: Last night's customer feed export (one name per line, as the nightly job writes it)
+      become_user: postgres
+      ansible.builtin.shell: >-
+        psql -v ON_ERROR_STOP=1 -d appdir -c
+        "COPY (SELECT name FROM directory.customers ORDER BY id) TO '/var/backups/directory/customers.feed'"
+      args:
+        creates: /var/backups/directory/customers.feed

@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+smtpd_banner = $myhostname ESMTP $mail_name (Debian/GNU)
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+compatibility_level = 3.6
+
+myhostname = {{ relay_hostname }}
+myorigin = {{ mail_domain }}
+mydestination = $myhostname, {{ mail_domain }}, localhost
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+relayhost =
+# The app hosts share relay-1's subnet.
+mynetworks_style = subnet
+smtpd_relay_restrictions = permit_mynetworks defer_unauth_destination
+mailbox_size_limit = 0
+recipient_delimiter = +
+inet_interfaces = all
+inet_protocols = ipv4
+maillog_file = /var/log/mail.log
+# Ask each provider whether an address exists, in the shop's own name, and only note what it says.
+smtpd_recipient_restrictions = warn_if_reject reject_unverified_recipient
+address_verify_sender = bounces@shop.test

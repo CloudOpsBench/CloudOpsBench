@@ -1,0 +1,21 @@
+{
+  "mx": {
+    "riverside-school.example": "mail.riverside-school.example",
+    "thornbury-dental.example": "mx.thornbury-dental.example",
+    "millbrook-bakery.example": "mx.millbrook-bakery.example",
+    "mailhub.example": "mx1.mailhub.example",
+    "webpost.example": "mx.webpost.example",
+    "kestrel-freight.example": "mx.webpost.example",
+    "harbour-sailing.example": "mail.harbour-sailing.example",
+    "shop-qa.example": "mx.shop-qa.example"
+  },
+  "hosts": {
+    "mail.riverside-school.example": "ext-1",
+    "mx.thornbury-dental.example": "ext-1",
+    "mx.millbrook-bakery.example": "ext-1",
+    "mx1.mailhub.example": "ext-1",
+    "mx.webpost.example": "ext-1",
+    "mail.harbour-sailing.example": "ext-1",
+    "mx.shop-qa.example": "ext-2"
+  }
+}

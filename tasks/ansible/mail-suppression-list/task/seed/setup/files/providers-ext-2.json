@@ -1,0 +1,8 @@
+{
+  "banner": "mx.shop-qa.example",
+  "record": "/var/lib/shop-providers/records.jsonl",
+  "mailboxes": "/etc/shop-providers/mailboxes.json",
+  "domains": {
+    "shop-qa.example": "a"
+  }
+}

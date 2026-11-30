@@ -1,0 +1,12 @@
+[task]
+name = "shop-edge-upstreams"
+description = "Serve every section of the shop from its pool as the capacity register has it, on every edge host, with drains and register changes applied within a minute"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "nginx on the edge hosts ([edge]: edge-1, edge-2) serves the shop: each section (/catalog/, /checkout/, /media/) proxies to the upstream pool of the same name, which edge-sync (Python, run by the playbook and by edge-sync.timer) renders with Jinja2 from the capacity team's register on cap-1 (http://cap-1/pools.json: per pool, backends with address, port, weight and state), then checks nginx -t and reloads; on a refused check it puts the last good pools back. The backends on app-1 to app-4 answer every request with their own name. The start revision has three visible faults: the site and edge-sync are rolled out only to the hosts a vars list names (edge-2 and a new host serve nginx's welcome page and no section of the shop), the sync keeps every backend whose state is not \"drained\" while the register says \"drain\" (a drained backend keeps taking requests), and the timer is installed but never started (a register change waits for the next playbook run). A careful repair of all three still writes each weight into the server line as the register gives it: a weight the capacity team's tool computed reaches the register as a JSON number with a zero fraction (3.0), Python's json reads it as a float, the template writes weight=3.0, nginx -t refuses it (invalid parameter), and the sync keeps the old pools, so that backend never takes a request. The seed shows only JSON integers; the grader brings the other form after the agent stops.\n"
+hosts = ["edge-1", "edge-2", "app-1", "app-2", "app-3", "app-4", "cap-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

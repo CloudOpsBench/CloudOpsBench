@@ -1,15 +1,22 @@
 # CloudOpsBench
 
-[![Tasks: 45](https://img.shields.io/badge/tasks-45-blue)](#tasks)
+[![Tasks: 75](https://img.shields.io/badge/tasks-75-blue)](#tasks)
 ![Cloud: AWS](https://img.shields.io/badge/cloud-AWS-FF9900)
+![Fleet: Ansible](https://img.shields.io/badge/fleet-Ansible-EE0000)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 
 CloudOpsBench tests whether AI agents can handle cloud operations: fix broken services,
 remove unused resources, and tighten access without disrupting other workloads.
 
-The suite includes 45 AWS tasks. Each comes with a setup script, instructions for the
-agent, automated checks, and a reference solution. The task logic and checks stay the
-same whether you use an emulator or AWS.
+The suite has two tracks, scored separately:
+
+- **AWS:** 45 tasks. Each comes with a setup script, instructions for the agent, automated
+  checks, and a reference solution. The task logic and checks stay the same whether you use
+  an emulator or AWS.
+- **Ansible:** 30 tasks on a small fleet of Debian 12 servers that the agent manages with
+  Ansible from a control node. Each comes with the ticket, the fleet's seed, the grader's
+  probes, a reference fix, and wrong fixes the grader must refuse. See
+  [Ansible fleet tasks](docs/ansible-tasks.md).
 
 ## Get started
 
@@ -38,7 +45,9 @@ Never supply real AWS credentials to emulator containers.
 
 ## Tasks
 
-The repository currently holds 45 tasks:
+### AWS
+
+The AWS track holds 45 tasks:
 
 | Task | Objective |
 |---|---|
@@ -98,7 +107,53 @@ added tasks have not yet been run with oracle and negative controls. Two tasks s
 `environment/lifecycle/assets/agent_policy.json` describing restricted agent permissions,
 which the runner does not currently apply.
 
+### Ansible
+
+The Ansible track holds 30 tasks. Each link opens the ticket the agent gets:
+
+| Task | Objective |
+|---|---|
+| [`ansible/alert-mute-restart`](tasks/ansible/alert-mute-restart/task/prompt.txt) | Keep what Alertmanager already paged, silenced or muted quiet across its restarts, while new alerts still page within five minutes |
+| [`ansible/carrier-status-hooks`](tasks/ansible/carrier-status-hooks/task/prompt.txt) | Make every validly signed carrier event reach the inbox of the app host that answered, on every app host a new one included, with bad signatures refused and the rotated carrier taken again |
+| [`ansible/catalog-stale-refresh`](tasks/ansible/catalog-stale-refresh/task/prompt.txt) | Give customers the cached catalog page at once during a rebuild, and let the cache refresh itself |
+| [`ansible/catalogue-data-move`](tasks/ansible/catalogue-data-move/task/prompt.txt) | Move the catalogues to /data on every web host, a new one included, with the addresses as they were and the platform team's media-sync, untouched, still following the content team's export |
+| [`ansible/customer-dedup`](tasks/ansible/customer-dedup/task/prompt.txt) | Build the customer directory so each customer is stored once and a name lookup returns that one record |
+| [`ansible/customer-erasure`](tasks/ansible/customer-erasure/task/prompt.txt) | Carry out Legal's erasure requests on every host, in every form the hosts hold a customer, and leave every other customer's data exactly as it was |
+| [`ansible/db-account-caps`](tasks/ansible/db-account-caps/task/prompt.txt) | Keep every application's database sessions bounded by the access register on every database host, a new one included, across the changes the database team makes after you stop |
+| [`ansible/dealer-api-access`](tasks/ansible/dealer-api-access/task/prompt.txt) | Keep the dealer stock-API edge admitting exactly the active dealers from the desk's register, over rebuilds and a new edge host |
+| [`ansible/edge-cipher-policy`](tasks/ansible/edge-cipher-policy/task/prompt.txt) | Make every edge host offer partners exactly the security team's TLS 1.2 cipher suites, and apply each later change of their list the security team's way |
+| [`ansible/engineer-login-keys`](tasks/ansible/engineer-login-keys/task/prompt.txt) | Make every application host's engineer accounts match the access team's register after each scheduled run, as engineers join, change keys and leave |
+| [`ansible/host-onboarding`](tasks/ansible/host-onboarding/task/prompt.txt) | Serve every registered host name from the shop's signed primary, and make a newly onboarded host resolve through every security-team resolver within ten seconds |
+| [`ansible/jump-host-routes`](tasks/ansible/jump-host-routes/task/prompt.txt) | Make staff reach every CMDB host by name through its bastion from every admin host, and keep the infra team's sync applying CMDB changes at once |
+| [`ansible/log-alert-rules`](tasks/ansible/log-alert-rules/task/prompt.txt) | Make every app host's lines reach the central log host and raise the security team's alerts, and keep the team's start of the sync applying register changes at once |
+| [`ansible/mail-suppression-list`](tasks/ansible/mail-suppression-list/task/prompt.txt) | Make relay-1 put every address that no longer exists on the suppression list within five minutes, exactly as sent, and never an address whose mailbox is full or whose provider is busy or down, without contacting the customers' providers |
+| [`ansible/partner-drop-shipper`](tasks/ansible/partner-drop-shipper/task/prompt.txt) | Make the partner drop ship each file exactly once across rebuilds and new drop hosts, keep each day's archive complete, and ship to new partners unchanged |
+| [`ansible/payout-confusable`](tasks/ansible/payout-confusable/task/prompt.txt) | Build the vendor payout register so each vendor is paid once, even when the same payee appears twice in look-alike spellings |
+| [`ansible/people-group-mail`](tasks/ansible/people-group-mail/task/prompt.txt) | Make mail to sre@shop.test reach whoever is on the people team's SRE list on mail-1, also after their sync from people-1 rewrites it |
+| [`ansible/pool-headroom`](tasks/ansible/pool-headroom/task/prompt.txt) | Give every web host a pool of 12 database connections without failing requests |
+| [`ansible/replica-tz`](tasks/ansible/replica-tz/task/prompt.txt) | Give reporting its own MariaDB replicas of the shop database, on db-2 and on any new host in db_replica |
+| [`ansible/shop-edge-cache`](tasks/ansible/shop-edge-cache/task/prompt.txt) | Serve every app in the platform team's register through every edge cache by its URL prefix, apps added later included, and keep each response only as long as its app's HTTP caching headers allow |
+| [`ansible/shop-edge-upstreams`](tasks/ansible/shop-edge-upstreams/task/prompt.txt) | Serve every section of the shop from its pool as the capacity register has it, on every edge host, with drains and register changes applied within a minute |
+| [`ansible/shop-order-hangs`](tasks/ansible/shop-order-hangs/task/prompt.txt) | Cut an order request that has run 30 s on every web host while other customers stay served, under the capacity team's sizing as it is and as they change it before a sale |
+| [`ansible/shop-release-folders`](tasks/ansible/shop-release-folders/task/prompt.txt) | Give the shop's app hosts one folder per release with a current link and a rollback, keeping every customer document available through each deploy and rollback while the release team's code runs as shipped |
+| [`ansible/shop-tomcat-recovery`](tasks/ansible/shop-tomcat-recovery/task/prompt.txt) | Make the shop serve again within 20 s whenever it dies on app-1, however it dies, and stay down when on-call stops it, in a Tomcat that other teams deploy their webapps into whenever they need to |
+| [`ansible/site-event-forward`](tasks/ansible/site-event-forward/task/prompt.txt) | Forward every event from each warehouse site's RabbitMQ broker to the central broker, across restarts and for sites added later, with nothing lost and nothing out of order |
+| [`ansible/supplier-line-mirror`](tasks/ansible/supplier-line-mirror/task/prompt.txt) | Keep /srv/catalog on every web host, a new one included, the way Varga publishes it, a withdrawn line gone and a line Varga still publishes kept while it is rebuilt |
+| [`ansible/team-alert-rules`](tasks/ansible/team-alert-rules/task/prompt.txt) | Evaluate every alert rule in every team's file on every monitoring host, and deliver each alert to its team, with the teams' commits taking effect within two minutes |
+| [`ansible/team-job-metrics`](tasks/ansible/team-job-metrics/task/prompt.txt) | Make every node_exporter host serve every sample of every listed team's current job metrics file within two minutes of the team writing it, retire the teams the drop host no longer lists, and keep node_exporter's own metrics |
+| [`ansible/team-release-deploys`](tasks/ansible/team-release-deploys/task/prompt.txt) | Make the shop's deploy run as the deploy account on every app host, keep the release team's start deploying the newest release at once, and keep the shop team working in each release as packed for them |
+| [`ansible/team-report-mail`](tasks/ansible/team-report-mail/task/prompt.txt) | Deliver every mail the teams' cron jobs and report scripts send on every app host, hosts added later included, to the team's own mailbox on mail-1 as written, and keep mail-1 delivering other systems' SMTP mail |
+
+The tasks, their graders and their solutions were imported unchanged, but for one
+architecture-specific path. They have not
+yet been validated on the benchmark's own runner: see
+[Ansible fleet tasks](docs/ansible-tasks.md#status).
+
 ## Execution and grading
+
+The steps below describe the AWS track. An Ansible task is built, run and graded by the
+fleet runtime ([Ansible fleet tasks](docs/ansible-tasks.md)); its reward is binary in the
+same way.
 
 ```text
 Canonical task → runner rendering → setup → agent → unchanged grader → reward
@@ -119,7 +174,7 @@ release gates. No benchmark results are implied by those packaging checks.
 
 ## Task format
 
-Tasks use this Harbor-style lifecycle layout:
+AWS tasks use this Harbor-style lifecycle layout:
 
 ```text
 tasks/aws/<task-id>/
@@ -143,6 +198,19 @@ startup coordination, endpoint/credential configuration, and the Harbor reward e
 Do not add emulator-only assertions, fixed dummy resource IDs, or endpoint guards to task
 logic. See the [task specification](docs/task-specification.md) and
 [lifecycle contract](docs/seeded-tasks.md).
+
+Ansible tasks use the fleet layout, described in [Ansible fleet tasks](docs/ansible-tasks.md):
+
+```text
+tasks/ansible/<task-id>/
+├── task.toml                      # metadata.runtime = "fleet"
+└── task/
+    ├── scenario.yaml              # hosts, what is watched, the replay, probes and checks
+    ├── prompt.txt                 # the ticket
+    ├── probes/                    # the grader's scripts
+    ├── seed/                      # setup.sh, its files, and the team repository (work.bundle)
+    └── solutions/                 # the reference fix (oracle), other fixes, and cases
+```
 
 ## Contributing
 

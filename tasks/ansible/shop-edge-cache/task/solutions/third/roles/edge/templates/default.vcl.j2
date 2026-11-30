@@ -1,0 +1,28 @@
+# Managed by Ansible (roles/edge/templates/default.vcl.j2).
+# The shop's edge: a request goes to the app whose URL prefix its URL starts with. edge-sync writes a backend and a
+# route for every app in the platform team's register into /var/lib/shop-edge/apps.vcl.
+vcl 4.1;
+
+import std;
+
+include "/var/lib/shop-edge/apps.vcl";
+
+sub vcl_recv {
+    call shop_route;
+}
+
+sub vcl_backend_response {
+    if (beresp.http.Expires && beresp.http.Cache-Control !~ "max-age") {
+        if (std.time(beresp.http.Expires, fallback = now) > now) {
+            set beresp.ttl = std.time(beresp.http.Expires, fallback = now) - now;
+        } else {
+            # Already expired, or no date at all.
+            set beresp.uncacheable = true;
+            set beresp.ttl = 120s;
+            return (deliver);
+        }
+    }
+    if (beresp.http.Cache-Control ~ "must-revalidate") {
+        set beresp.grace = 0s;
+    }
+}

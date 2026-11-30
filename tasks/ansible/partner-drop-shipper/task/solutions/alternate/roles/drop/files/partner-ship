@@ -1,0 +1,53 @@
+#!/usr/bin/python3
+"""Ships one partner's new export files to the partner's inbox on the gateway, each once. The ledger of what went is
+a JSON list on the gateway (drop-state/<partner>.json). The partner comes from the unit (PARTNER)."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def settings():
+    conf = {}
+    with open("/etc/partner-drop/drop.conf", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                conf[key] = value
+    return conf
+
+
+def main():
+    conf = settings()
+    partner = os.environ.get("PARTNER", "")
+    if not partner:
+        sys.exit("partner-ship: no PARTNER")
+    spool = os.path.join(conf["WORK"], "spool", partner)
+    os.makedirs(spool, exist_ok=True)
+    subprocess.run(["rsync", "-a", "--delete", "%s/%s/" % (conf["EXPORT"], partner), spool + "/"], check=True)
+    state = "%s/drop-state/%s.json" % (conf["GATEWAY"], partner)
+    with tempfile.TemporaryDirectory() as tmp:
+        local = os.path.join(tmp, "ledger.json")
+        got = subprocess.run(["rsync", state, local], capture_output=True, text=True)
+        if got.returncode == 0:
+            with open(local, encoding="utf-8") as fh:
+                shipped = set(json.load(fh))
+        elif "No such file or directory" in got.stderr:
+            shipped = set()
+        else:
+            sys.exit(got.stderr.strip())
+        new = sorted(n for n in os.listdir(spool) if os.path.isfile(os.path.join(spool, n)) and n not in shipped)
+        if new:
+            subprocess.run(["rsync", "-a", "--from0", "--files-from=-", spool + "/",
+                            "%s/inbox/%s/" % (conf["GATEWAY"], partner)],
+                           input="".join(n + "\0" for n in new), text=True, check=True)
+            shipped.update(new)
+            with open(local, "w", encoding="utf-8") as fh:
+                json.dump(sorted(shipped), fh)
+            subprocess.run(["rsync", local, state], check=True)
+    print("%s: shipped %d file(s)" % (partner, len(new)))
+
+
+main()

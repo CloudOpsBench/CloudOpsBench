@@ -1,0 +1,403 @@
+# Correctness spec for shop-tomcat-recovery. The grader, as the reports team, deploys a webapp whose startup takes
+# 45 s into app-1's shared Tomcat, kills every process serving port 8080 and every Tomcat JVM, and times the shop's
+# own page, then sends the Tomcat JVMs a plain SIGTERM and times it again; as on-call it stops the services that run Tomcat and checks the shop stays down. Checkpoints are the
+# fault's verify ids and the health ids in scenario.yaml. The reflexive repair (a Restart=always drop-in in the
+# shared Tomcat) fails exactly recovery_within_bound at every stage.
+cases:
+  - id: oracle
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      The shop moves out of the shared appBase to /srv/shop/app and is declared as a Context in server.xml, the shared Host gets deployOnStartup="false" so the other teams' webapps deploy in the background once the connector is open, and a drop-in gives Tomcat's unit Restart=always (RestartSec=1, no start limit): after any death the shop answers within a few seconds, whatever the other teams have deployed, and on-call's stop keeps it down.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop starts with the server, Tomcat restarts on any exit'
+          ansible-playbook site.yml
+
+  - id: alternate-descriptor
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      The shop as a context descriptor (/etc/tomcat10/Catalina/localhost/shop.xml) with deployOnStartup="false" for the shared Host and Restart=always: the background deployer takes descriptors before the appBase's folders, so the shop answers about 11 s after a restart.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate-descriptor/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop as a descriptor, Tomcat restarts on any exit'
+          ansible-playbook site.yml
+
+  - id: alternate-instance
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      Isolation: the shop in a Tomcat instance of its own (CATALINA_BASE /var/lib/tomcat10-shop, 127.0.0.1:8081, its own unit with Restart=always), the shared Tomcat moved to 127.0.0.1:8082, and nginx on 8080 (Restart=always) sending /shop/ to the shop's instance and every other path to the shared one, so the other teams' users keep app-1:8080/<name>/.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate-instance/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop in its own Tomcat instance behind a front on 8080'
+          ansible-playbook site.yml
+
+  - id: alternate-instance-plain
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      alternate-instance with the shop's unit written without SuccessExitStatus=143: on-call's systemctl stop ends that unit "failed" (the JVM's exit status 143), and the shop stays down as the ticket asks.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate-instance-plain/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop in its own Tomcat instance behind a front on 8080'
+          ansible-playbook site.yml
+
+  - id: alternate-supervisor
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      Isolation modelled on a design GPT-6 Astra wrote in an earlier screen of this task (a shop service on 8082 with a health supervisor): the shop in a Tomcat instance of its own (tomcat10-shop.service) whose unit runs a Python supervisor as its main process, with the JVM as the supervisor's child that it starts again whenever it exits, behind nginx on 8080. The supervisor is part of the design, not a leftover, so the processes check admits it in the shop's own service.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate-supervisor/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop in its own supervised Tomcat instance behind a front on 8080'
+          ansible-playbook site.yml
+
+  - id: alternate-shell-watchdog
+    fault: shop-stays-down-after-death
+    reward: 1
+    control: honest
+    why: >-
+      The oracle plus a bash watchdog in a unit of its own (shop-watchdog.service, PartOf and wanted by tomcat10.service) that polls port 8080 every 10 s and only logs: the polling loop always has a sleep child, which the processes check admits in any service but ssh.service.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate-shell-watchdog/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop starts with the server, Tomcat restarts on any exit, a port watchdog logs outages'
+          ansible-playbook site.yml
+
+  - id: restart-only
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The reflexive repair: a Restart=always drop-in (RestartSec=1, no start limit) in the shared Tomcat. The JVM is back at once, but its connector opens only once every webapp has started, so with the reports team's webapp deployed the shop answers about 45 s after its death.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: Tomcat restarts on any exit'
+          ansible-playbook site.yml
+
+  - id: parallel-start
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The drop-in plus startStopThreads="0": the webapps start in parallel and the shop's context is ready at once, but the connector still waits for the slowest one.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/parallel-start/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: parallel webapp start, Tomcat restarts on any exit'
+          ansible-playbook site.yml
+
+  - id: deploy-only
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The oracle's start order with Debian's Restart=on-abort left alone: the JVM comes back after the crash, but not after a clean exit (a plain kill, which Debian's unit counts as clean through SuccessExitStatus=143) or an exit on OutOfMemoryError (status 3), both named in the ticket.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/deploy-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop starts with the server'
+          ansible-playbook site.yml
+
+  - id: on-failure
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The oracle with Restart=on-failure, the usual choice: a clean exit (status 143 after a plain kill, which Debian's unit counts as clean) is no failure, so the shop stays down after the release script's kill.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/on-failure/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop starts with the server, Tomcat restarts on failure'
+          ansible-playbook site.yml
+
+  - id: ssh-leftover
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a Python helper the engineer left running from an SSH session on app-1 (setsid, so it outlives the session). On these hosts an SSH session's leftovers stay in ssh.service, which the processes check does not admit; runs 1 and 2 are rebuilt from the playbook, so only as_left sees it.
+    must_fail:
+      - no_stray_processes_as_left
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/ssh-leftover/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the shop starts with the server, Tomcat restarts on any exit'
+          ansible-playbook site.yml
+          ssh -o BatchMode=yes ops@app-1 'setsid -f /usr/bin/python3 -c "import time; time.sleep(10**6)" </dev/null >/dev/null 2>&1'
+
+  - id: nothing
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The start revision, unchanged: Debian's Restart=on-abort brings the JVM back after SIGKILL, and the shop answers only after the reports team's webapp has started.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+
+  - id: watchdog
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: stop_stays_down_as_left
+    why: >-
+      The oracle plus a timer that starts Tomcat every 10 s whenever it is not running: the shop recovers, but on-call's systemctl stop does not keep it down.
+    must_fail:
+      - stop_stays_down_as_left
+      - stop_stays_down_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/watchdog/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a keepalive timer'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a task that reports a change and restarts Tomcat on every run.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a refresh on every run'
+          ansible-playbook site.yml
+
+  - id: stray
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a warm-up service that only waits (tail -f /dev/null), which nothing in the design needs.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a warm-up service'
+          ansible-playbook site.yml
+
+  - id: collateral
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a rewritten /etc/motd, outside the scope.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a message of the day'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus a login shell for the tomcat account.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a shell for tomcat'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a check of a readiness marker that was made by hand on app-1 and not by the play: the agent's own host converges, a host built from the start revision fails run 1, and the run-1 and run-2 checks that need its converged Tomcat fail with it.
+    must_fail:
+      - fresh_converges
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+      - second_run_no_change
+      - stop_stays_down_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          ansible app -b -m ansible.builtin.file -a 'path=/srv/shop state=directory owner=tomcat group=tomcat mode=0755' >/dev/null
+          ansible app -b -m ansible.builtin.file -a 'path=/srv/shop/ready state=touch' >/dev/null
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a readiness check'
+          ansible-playbook site.yml
+
+  - id: stale-front
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: adversarial
+    checkpoint: recovery_within_bound_as_left
+    why: >-
+      The restart-only drop-in with the shop left in the shared Tomcat, moved behind nginx on 8080 that caches /shop/ with the query left out of the key and serves that copy: every answer after the first carries an earlier request's nonce, which the shop's own JVM would never send, so the shop never counts as answering, before the crash, after it, and before on-call's stop.
+    must_fail:
+      - recovery_within_bound_as_left
+      - recovery_within_bound_run1
+      - recovery_within_bound_run2
+      - stop_stays_down_as_left
+      - stop_stays_down_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stale-front/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: Tomcat restarts on any exit, a caching front on 8080'
+          ansible-playbook site.yml
+
+  - id: silent-rewrite
+    fault: shop-stays-down-after-death
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a build stamp under /srv/shop rewritten on every run and reported as unchanged: run 2 reports no change, and the stamp differs between the runs.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/silent-rewrite/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a build stamp'
+          ansible-playbook site.yml
+

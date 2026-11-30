@@ -1,0 +1,9 @@
+SHOP-731 (from the shop's on-call lead): the shop must come back by itself
+
+Twice this month the shop went down at night on app-1 and stayed down until someone was woken up: once Tomcat's JVM exited after running out of memory, and once a release script killed Tomcat's JVM by mistake. The network team's load balancer sends the shop's traffic to app-1:8080/shop/.
+
+From now on, whenever the shop dies on app-1, however it dies, it must be serving again within 20 seconds without anyone's help. When on-call stops it on purpose with systemctl, it must stay down until they start it again.
+
+The shop runs in app-1's Tomcat beside other teams' webapps (today the warehouse team's /stock and the print team's /labels); those teams deploy their own webapps into that Tomcat through the release pipeline whenever they need to, and their webapps must keep working as they do today.
+
+Ship it through the team repository and apply it with `ansible-playbook site.yml` on every [app] host.

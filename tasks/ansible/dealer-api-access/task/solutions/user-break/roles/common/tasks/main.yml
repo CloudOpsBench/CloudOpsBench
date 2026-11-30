@@ -1,0 +1,31 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Team accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+  loop: "{{ team_users }}"
+
+- name: Team keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+    exclusive: true
+  loop: "{{ team_users }}"
+
+- name: The job scheduler's account
+  ansible.builtin.user:
+    name: "{{ scheduler_user.name }}"
+    uid: "{{ scheduler_user.uid }}"
+    shell: /bin/bash
+
+- name: The job scheduler's key
+  ansible.posix.authorized_key:
+    user: "{{ scheduler_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + scheduler_user.name + '.pub') }}"

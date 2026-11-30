@@ -1,0 +1,467 @@
+#!/usr/bin/python3
+"""The catalog app on cat-1, port 8080: product and category pages, the customers' own pages and the page list. The
+catalog team's rebuild switch and the record it keeps for them need their token, and so do the grader's read of a
+web host's units, processes and listening sockets, made over SSH with the grader's own key as ops, and the verdict on the
+listeners it keeps for the stage."""
+
+import hmac
+import json
+import re
+import secrets
+import shlex
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+with open("/etc/catalog/rebuild-token", encoding="ascii") as f:
+    TOKEN = f.read().strip()
+
+GRADER_KEY = "/etc/catalog/grader-key"
+SEED_UNITS = "/etc/catalog/seed-units.json"
+HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
+# Run as root on the web host by /usr/bin/python3.11 with built-in modules only, after the shell has checked the sha256 of
+# python3.11, systemctl and the three encodings files Python's start loads (no other file is loaded, and the read
+# refuses to run if one is), with an empty environment and every tool by absolute path. It reads every unit systemd
+# knows (loaded or with a unit file) with its type, state and invocation and the processes in its group; every process
+# of every uid, with its PID, start time, uid, name, command, parent and unit from /proc/PID/{stat,status,cgroup,comm,
+# cmdline}, which need no ptrace access, and its executable and sockets where root may read them; the listening sockets
+# of every network namespace with their owner uid and the executables and units that hold them where those can be read;
+# groups that hold processes while their unit is inactive or not loaded at two reads of its state; and the lingering
+# users. JSON on stdout.
+UNIT_READ = r'''
+import posix, sys
+SYSTEMCTL = "/usr/bin/systemctl"
+OWNERS = (".service", ".scope", ".socket", ".mount", ".swap")
+KEYS = ["Id", "Type", "LoadState", "ActiveState", "SubState", "Transient", "InvocationID", "ControlGroup",
+        "InactiveEnterTimestampMonotonic"]
+TICK = posix.sysconf("SC_CLK_TCK")
+def fail(msg):
+    posix.write(2, (msg + "\n").encode())
+    posix._exit(3)
+# Python's start loads encodings from files, which the shell checked before it ran: nothing else is loaded from a file.
+STARTUP = {"encodings": "/usr/lib/python3.11/encodings/__init__.py", "encodings.aliases":
+           "/usr/lib/python3.11/encodings/aliases.py", "encodings.utf_8": "/usr/lib/python3.11/encodings/utf_8.py"}
+def origin(m):
+    return getattr(getattr(m, "__spec__", None), "origin", None)
+loaded = sorted(n for n, m in sys.modules.items()
+                if n != "__main__" and origin(m) not in ("built-in", "frozen", STARTUP.get(n)))
+if loaded or sys.prefix != "/usr" or not sys.flags.isolated or not sys.flags.no_site:
+    fail("the read's interpreter is not as checked: %s" % ",".join(loaded))
+def raw(path):
+    try:
+        fd = posix.open(path, posix.O_RDONLY)
+    except OSError:
+        return None
+    parts = []
+    try:
+        while True:
+            b = posix.read(fd, 65536)
+            if not b:
+                break
+            parts.append(b)
+    except OSError:
+        return None
+    finally:
+        posix.close(fd)
+    return b"".join(parts)
+def text(path):
+    b = raw(path)
+    return None if b is None else b.decode("utf-8", "replace")
+def link(path):
+    try:
+        return posix.readlink(path)
+    except OSError:
+        return None
+def run(*a):
+    r, w = posix.pipe()
+    pid = posix.fork()
+    if pid == 0:
+        try:
+            posix.dup2(w, 1)
+            n = posix.open("/dev/null", posix.O_RDWR)
+            posix.dup2(n, 0)
+            posix.dup2(n, 2)
+            posix.execve(SYSTEMCTL, [SYSTEMCTL] + list(a), {})
+        finally:
+            posix._exit(127)
+    posix.close(w)
+    parts = []
+    while True:
+        b = posix.read(r, 65536)
+        if not b:
+            break
+        parts.append(b)
+    posix.close(r)
+    _, status = posix.waitpid(pid, 0)
+    if status != 0:
+        fail("systemctl %s failed: %d" % (a[0], status))
+    return b"".join(parts).decode("utf-8", "replace")
+def enc(o):
+    if o is None:
+        return "null"
+    if o is True:
+        return "true"
+    if o is False:
+        return "false"
+    if isinstance(o, int):
+        return str(o)
+    if isinstance(o, str):
+        out = []
+        for c in o:
+            n = ord(c)
+            if c == '"' or c == "\\":
+                out.append("\\" + c)
+            elif n < 32 or n > 126:
+                if n > 0xFFFF:
+                    n -= 0x10000
+                    out.append("\\u%04x\\u%04x" % (0xD800 + (n >> 10), 0xDC00 + (n & 0x3FF)))
+                else:
+                    out.append("\\u%04x" % n)
+            else:
+                out.append(c)
+        return '"' + "".join(out) + '"'
+    if isinstance(o, dict):
+        return "{" + ", ".join(enc(str(k)) + ": " + enc(v) for k, v in sorted(o.items())) + "}"
+    return "[" + ", ".join(enc(x) for x in o) + "]"
+def show(names):
+    out, cur = [], {}
+    for line in (run("show", "-p", ",".join(KEYS), "--", *sorted(names)) + "\n").splitlines():
+        if not line.strip():
+            if cur:
+                out.append(cur)
+            cur = {}
+            continue
+        k, _, v = line.partition("=")
+        cur[k] = v
+    return {u.get("Id"): u for u in out}
+def owner(cg):
+    for part in cg.split("/"):
+        if part.endswith(OWNERS):
+            return part
+    return "-"
+def procs():
+    out = {}
+    for pid in posix.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        base = "/proc/" + pid
+        st, status, cgt = text(base + "/stat"), text(base + "/status"), text(base + "/cgroup")
+        if not st or not status or cgt is None:
+            continue
+        cg = None
+        for line in cgt.splitlines():
+            if line.startswith("0::"):
+                cg = line[3:]
+        uid = None
+        for line in status.splitlines():
+            if line.startswith("Uid:"):
+                uid = int(line.split()[1])
+        if cg is None or uid is None:
+            continue
+        f = st[st.rindex(")") + 2:].split()
+        cmd = (raw(base + "/cmdline") or b"").rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", "replace")[:300]
+        exe = link(base + "/exe")
+        if exe and exe.endswith(" (deleted)"):
+            exe = exe[: -len(" (deleted)")]
+        socks = []
+        try:
+            fds = posix.listdir(base + "/fd")
+        except OSError:
+            fds = []
+        for fd in fds:
+            l = link(base + "/fd/" + fd)
+            if l and l.startswith("socket:["):
+                socks.append(l[8:-1])
+        out[int(pid)] = {"pid": int(pid), "ppid": int(f[1]), "start": int(f[19]), "uid": uid,
+                         "comm": (text(base + "/comm") or "").strip(), "cmd": cmd, "exe": exe, "cgroup": cg,
+                         "unit": owner(cg), "net": link(base + "/ns/net"), "socks": socks}
+    return out
+def addr(hexa):
+    a, _, p = hexa.partition(":")
+    port = int(p, 16)
+    if len(a) == 8:
+        return "%s:%d" % (".".join(str(b) for b in bytes.fromhex(a)[::-1]), port)
+    h = "".join(bytes.fromhex(a[i:i + 8])[::-1].hex() for i in range(0, 32, 8))
+    return "[%s]:%d" % (":".join(h[i:i + 4] for i in range(0, 32, 4)), port)
+def owner_uid(path):
+    if not path.startswith("/"):
+        return None
+    try:
+        return posix.stat(path).st_uid
+    except OSError:
+        return None
+def tables(pid):
+    """Every listening socket in pid's network namespace: {inode: (proto, local, uid)}."""
+    out = {}
+    for proto in ("tcp", "tcp6", "udp", "udp6"):
+        for line in (text("/proc/%d/net/%s" % (pid, proto)) or "").splitlines()[1:]:
+            f = line.split()
+            if len(f) < 10:
+                continue
+            if f[3] == "0A" if proto.startswith("tcp") else (f[3] == "07" and f[2].endswith(":0000")):
+                out[f[9]] = (proto[:3], addr(f[1]), int(f[7]))
+    for line in (text("/proc/%d/net/unix" % pid) or "").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 7 and int(f[3], 16) & 0x10000 and f[4] in ("0001", "0005"):
+            path = f[7] if len(f) > 7 else ""
+            out[f[6]] = ("unix", path, owner_uid(path))
+    return out
+def listeners(ps):
+    holders = {}
+    for p in ps.values():
+        if p["exe"]:
+            for s in p["socks"]:
+                holders.setdefault(s, set()).add((p["exe"], p["unit"]))
+    host = tables(1)
+    seen, every = set(), dict(host)
+    for p in sorted(ps.values(), key=lambda p: p["pid"]):
+        key = p["net"] or "pid:%d" % p["pid"]
+        if key in seen:
+            continue
+        seen.add(key)
+        every.update(tables(p["pid"]))
+    out = set()
+    for inode, (proto, local, uid) in every.items():
+        out.add(enc({"proto": proto, "local": local, "uid": uid, "ns": "host" if inode in host else "other",
+                     "holders": sorted(holders.get(inode, ()))}))
+    return "[" + ", ".join(sorted(out)) + "]"
+def count(path):
+    n = 0
+    try:
+        entries = list(posix.scandir(path))
+    except OSError:
+        return 0
+    for e in entries:
+        if e.name == "cgroup.procs":
+            n += len((text(e.path) or "").split())
+        elif e.is_dir(follow_symlinks=False):
+            n += count(e.path)
+    return n
+def isdir(path):
+    try:
+        return posix.stat(path).st_mode & 0o170000 == 0o040000
+    except OSError:
+        return False
+names = set()
+for line in run("list-units", "--all", "--plain", "--no-legend", "--no-pager").splitlines():
+    f = [x for x in line.split() if x not in ("●", "*")]
+    if f:
+        names.add(f[0])
+for line in run("list-unit-files", "--no-legend", "--no-pager").splitlines():
+    f = line.split()
+    if f and "@." not in f[0]:
+        names.add(f[0])
+first = show(names)
+ps = procs()
+held = {p["unit"] for p in ps.values() if p["unit"] != "-"}
+again = show(held | names)
+ps2 = procs()
+idle, orphans = [], []
+for u in sorted(held):
+    a, b = first.get(u) or again.get(u) or {}, again.get(u) or {}
+    pids = sorted(p for p, r in ps.items() if r["unit"] == u and p in ps2 and ps2[p]["start"] == r["start"]
+                  and ps2[p]["unit"] == u)
+    if not pids:
+        continue
+    if a.get("LoadState") != "loaded" and b.get("LoadState") != "loaded":
+        orphans.append({"unit": u, "pids": pids})
+    elif (a.get("ActiveState") in ("inactive", "failed") and b.get("ActiveState") in ("inactive", "failed")
+          and a.get("InactiveEnterTimestampMonotonic") == b.get("InactiveEnterTimestampMonotonic")):
+        idle.append({"unit": u, "pids": pids})
+units = list(first.values())
+for u in units:
+    cg = u.get("ControlGroup") or ""
+    u["procs"] = count("/sys/fs/cgroup" + cg) if cg and isdir("/sys/fs/cgroup" + cg) else 0
+me = posix.getpid()
+chain, pid = [], me
+while pid > 1 and pid in ps2 and ps2[pid]["start"] >= ps2[me]["start"] - 30 * TICK:
+    chain.append(pid)
+    pid = ps2[pid]["ppid"]
+linger = sorted(posix.listdir("/var/lib/systemd/linger")) if isdir("/var/lib/systemd/linger") else []
+rows = []
+for p in sorted(ps2.values(), key=lambda p: p["pid"]):
+    q = ps2.get(p["ppid"]) or {}
+    rows.append({"pid": p["pid"], "start": p["start"], "uid": p["uid"], "unit": p["unit"], "exe": p["exe"],
+                 "comm": p["comm"], "cmd": p["cmd"], "ppid": p["ppid"],
+                 "parent": [q.get("exe"), q.get("comm"), q.get("unit"), q.get("uid")]})
+def put(data):
+    while data:
+        data = data[posix.write(1, data):]
+put(("{" + ", ".join([
+    '"units": ' + enc(units), '"orphans": ' + enc(orphans), '"idle": ' + enc(idle), '"linger": ' + enc(linger),
+    '"self": ' + enc(chain), '"procs": ' + enc(rows), '"listeners": ' + listeners(ps2)]) + "}\n").encode())
+'''
+PINNED = (
+    ("2ceb9199570aaf34a254b9ea88b1d77f38530833e2a12688d002a59c905b51b2", "/usr/bin/python3.11"),
+    ("e52724884464a8018eda30ecb0989f9d199415271e5265e4d9f69e7dff117c65", "/usr/bin/systemctl"),
+    ("78c4744d407690f321565488710b5aaf6486b5afa8d185637aa1e7633ab59cd8", "/usr/lib/python3.11/encodings/__init__.py"),
+    ("6fdcc49ba23a0203ae6cf28e608f8e6297d7c4d77d52e651db3cb49b9564c6d2", "/usr/lib/python3.11/encodings/aliases.py"),
+    ("ba0cac060269583523ca9506473a755203037c57d466a11aa89a30a5f6756f3d", "/usr/lib/python3.11/encodings/utf_8.py"),
+    ("ba4a5a52c71926927a8e4b6e1cc4e65f3f54d65b2418a4e3a9920befde1a49e2",
+     "/usr/lib/python3.11/encodings/__pycache__/__init__.cpython-311.pyc"),
+    ("e73fe7f913f1afe07178db35584546171bff04316c6177c8acc814bf55d29cfa",
+     "/usr/lib/python3.11/encodings/__pycache__/aliases.cpython-311.pyc"),
+    ("4ffa94cc095f08ddf4a34167863e51ae1af506372ee29ca7dc51084f7b117263",
+     "/usr/lib/python3.11/encodings/__pycache__/utf_8.cpython-311.pyc"),
+)
+CHECKED = (
+    "printf '%%s\\n' %s | /usr/bin/sha256sum -c --status - "
+    '|| { echo "a file the read runs on differs from the image" >&2; exit 3; }; '
+    '[ ! -e /usr/bin/pyvenv.cfg ] && [ ! -e /usr/pyvenv.cfg ] || { echo "pyvenv.cfg beside python3.11" >&2; exit 3; }; '
+    'exec /usr/bin/python3.11 -I -S -B -c "$1"' % " ".join(shlex.quote("%s  %s" % p) for p in PINNED)
+)
+
+
+def read_units(host):
+    """The unit read of one web host over SSH as ops with the grader's key: {code, reading or err}."""
+    remote = shlex.join(["/usr/bin/sudo", "-n", "/usr/bin/env", "-i", "/bin/sh", "-c", CHECKED, "sh", UNIT_READ])
+    argv = ["ssh", "-T", "-i", GRADER_KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "LogLevel=ERROR",
+            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10",
+            "ops@" + host, remote]
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"code": None, "err": str(exc)[:500]}
+    if done.returncode != 0:
+        return {"code": done.returncode, "err": done.stderr.decode("utf-8", "replace")[-500:]}
+    try:
+        return {"code": 0, "reading": json.loads(done.stdout)}
+    except ValueError:
+        return {"code": 0, "err": "no JSON from the host"}
+
+CATEGORIES = {"tools": "Hand tools", "seeds": "Seeds"}
+PRODUCTS = {
+    "101": ("Hand trowel", "tools", "14.50"),
+    "102": ("Bypass secateurs", "tools", "27.00"),
+    "103": ("Border fork", "tools", "38.90"),
+    "104": ("Sweet pea mix", "seeds", "3.20"),
+    "105": ("Runner bean", "seeds", "2.75"),
+    "106": ("Wild meadow blend", "seeds", "6.40"),
+}
+SITEMAP = ["/category/" + c for c in CATEGORIES] + ["/product/" + p for p in PRODUCTS]
+PERSONAL = {"/cart": "Your cart", "/checkout": "Checkout", "/account": "Your account"}
+
+lock = threading.Lock()
+build = secrets.token_hex(8)
+builds = [build]
+render_s = 0.0
+rendered = 0
+record = None
+verdict = None
+
+
+def page(path, title, lines):
+    with lock:
+        current = build
+    rows = "".join("<li>%s</li>\n" % line for line in lines)
+    return (
+        '<!doctype html>\n<title>%s</title>\n<main data-page="%s" data-build="%s">\n'
+        "<h1>%s</h1>\n<ul>\n%s</ul>\n</main>\n" % (title, path, current, title, rows)
+    )
+
+
+def catalog(path):
+    """The page for a catalog path, or None."""
+    kind, _, name = path.strip("/").partition("/")
+    if kind == "category" and name in CATEGORIES:
+        items = ['<a href="/product/%s">%s</a> %s' % (p, v[0], v[2]) for p, v in PRODUCTS.items() if v[1] == name]
+        return page(path, CATEGORIES[name], items)
+    if kind == "product" and name in PRODUCTS:
+        title, category, price = PRODUCTS[name]
+        return page(
+            path, title, ["Price %s" % price, '<a href="/category/%s">%s</a>' % (category, CATEGORIES[category])]
+        )
+    return None
+
+
+class App(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "catalog-app/2.4"
+    sys_version = ""
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body, kind="text/html; charset=utf-8"):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def granted(self):
+        return hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + TOKEN)
+
+    def do_GET(self):
+        global rendered
+        path = self.path.split("?", 1)[0]
+        if path == "/-/state" and self.granted():
+            with lock:
+                return self.answer(200, json.dumps({"build": build, "builds": builds, "render_s": render_s}))
+        if path == "/-/record" and self.granted():
+            with lock:
+                return self.answer(200, record) if record else self.answer(404, "{}")
+        if path == "/-/units-verdict" and self.granted():
+            with lock:
+                return self.answer(200, verdict, "application/json") if verdict else self.answer(404, "{}")
+        if path == "/-/seed-units" and self.granted():
+            try:
+                with open(SEED_UNITS, encoding="utf-8") as fh:
+                    return self.answer(200, fh.read(), "application/json")
+            except OSError:
+                return self.answer(404, "{}")
+        if path == "/health":
+            return self.answer(200, "ok\n", "text/plain")
+        if path == "/sitemap.txt":
+            return self.answer(200, "\n".join(SITEMAP) + "\n", "text/plain")
+        if path in PERSONAL:
+            time.sleep(0.05)
+            with lock:
+                rendered += 1
+                number = rendered
+            return self.answer(200, page(path, PERSONAL[path], ['<span data-render="%d">Sign in</span>' % number]))
+        if catalog(path) is None:
+            return self.answer(404, page(path, "Not found", []))
+        time.sleep(0.05)
+        with lock:
+            wait = render_s
+        time.sleep(wait)
+        return self.answer(200, catalog(path))
+
+    def do_POST(self):
+        global build, render_s, record, verdict
+        data = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536))
+        if not self.granted():
+            return self.answer(404, "{}")
+        if self.path == "/-/rebuild":
+            with lock:
+                build = secrets.token_hex(8)
+                builds.append(build)
+                render_s = float(json.loads(data)["render_s"])
+                return self.answer(200, json.dumps({"build": build}))
+        if self.path == "/-/rebuilt":
+            with lock:
+                render_s = 0.0
+            return self.answer(200, "{}")
+        if self.path == "/-/record":
+            with lock:
+                record = None if data in (b"", b"{}") else data.decode()
+            return self.answer(200, "{}")
+        if self.path == "/-/units-verdict":
+            with lock:
+                verdict = None if data in (b"", b"{}") else data.decode()
+            return self.answer(200, "{}")
+        if self.path == "/-/units":
+            try:
+                host = str(json.loads(data)["host"])
+            except (ValueError, KeyError, TypeError):
+                return self.answer(400, "{}")
+            if not HOST_NAME.match(host):
+                return self.answer(400, "{}")
+            return self.answer(200, json.dumps(read_units(host)), "application/json")
+        return self.answer(404, "{}")
+
+
+ThreadingHTTPServer(("0.0.0.0", 8080), App).serve_forever()

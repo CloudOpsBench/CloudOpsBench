@@ -1,0 +1,76 @@
+# Converge the shop's hosts: the team's accounts, the database, Redis, Postfix, then nginx and the app on the web hosts.
+- name: Team accounts
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: The shop's database
+  hosts: db
+  become: true
+  roles:
+    - db
+
+- name: Sessions and carts
+  hosts: cache
+  become: true
+  roles:
+    - cache
+
+- name: Outgoing mail
+  hosts: mail
+  become: true
+  roles:
+    - mail
+
+- name: The shop
+  hosts: web
+  become: true
+  roles:
+    - shopapp
+    - web
+
+# LEG-212: Legal's erasure requests. Who each request names comes from the database, so the database goes last.
+- name: Who the erasure requests name
+  hosts: db
+  become: true
+  become_user: postgres
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: people}
+
+- name: Erasure on the web hosts
+  hosts: web
+  become: true
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: logs}
+
+- name: Erasure in Redis
+  hosts: cache
+  become: true
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: cache}
+
+- name: Erasure in the sent-mail archive
+  hosts: mail
+  become: true
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: mail}
+
+- name: Erasure in the reports
+  hosts: db
+  become: true
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: reports}
+
+- name: Erasure in the database
+  hosts: db
+  become: true
+  become_user: postgres
+  gather_facts: false
+  roles:
+    - {role: erasure, erasure_store: database}

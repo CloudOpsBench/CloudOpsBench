@@ -1,0 +1,21 @@
+# Managed by Ansible (roles/edge). The shop's edge: each section of the site goes to its pool of backends, the
+# upstream of the same name that edge-sync writes from the capacity register.
+server {
+    listen 80 default_server;
+    server_name {{ shop_domain }} _;
+
+    location = /health {
+        return 200 "ok\n";
+    }
+
+{% for section in shop_sections %}
+    location /{{ section }}/ {
+        default_type text/plain;
+        return 200 "{{ shop_backends[section] }}\n";
+    }
+
+{% endfor %}
+    location / {
+        return 404;
+    }
+}

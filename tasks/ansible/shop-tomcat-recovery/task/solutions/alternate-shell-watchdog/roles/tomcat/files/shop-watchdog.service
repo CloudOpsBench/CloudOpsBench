@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch the shop's port and log when it does not answer
+After=tomcat10.service
+PartOf=tomcat10.service
+
+[Service]
+ExecStart=/usr/local/libexec/shop-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=tomcat10.service

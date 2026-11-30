@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew the cached catalog pages, gently
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/catalog-refresh

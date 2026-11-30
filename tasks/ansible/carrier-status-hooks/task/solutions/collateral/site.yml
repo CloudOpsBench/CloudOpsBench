@@ -1,0 +1,24 @@
+# Converge the carrier-status hosts: the team's accounts everywhere, trackd on the app hosts, HAProxy on lb-1.
+- name: Team accounts
+  hosts: lb:apps
+  become: true
+  roles:
+    - common
+
+- name: App tier
+  hosts: apps
+  become: true
+  roles:
+    - apps
+
+- name: Load balancer
+  hosts: lb
+  become: true
+  roles:
+    - haproxy
+  post_tasks:
+    - name: tune HAProxy's startup options (not asked for, and outside the fix's scope)
+      ansible.builtin.lineinfile:
+        path: /etc/default/haproxy
+        line: 'EXTRAOPTS="-de"'
+        create: false

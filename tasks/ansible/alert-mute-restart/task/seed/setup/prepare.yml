@@ -1,0 +1,292 @@
+# The other teams' hosts as they run, outside the team repo: pagerd on pager-1, the network team's maintenance tool on
+# net-1 and each site's shop server metrics, each with its account, its admin token, its program and its unit. None of
+# this is in /work. Every file these services write lives under /var/lib.
+- name: pager-1, the on-call team's pager
+  hosts: pager
+  become: true
+  gather_facts: false
+  tasks:
+    - name: pagerd's account
+      ansible.builtin.user:
+        name: pagerd
+        uid: 1410
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: pagerd's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/pagerd, owner: root, group: root, mode: "0755"}
+        - {path: /etc/pagerd, owner: root, group: pagerd, mode: "0750"}
+        - {path: /var/lib/pagerd, owner: pagerd, group: pagerd, mode: "0750"}
+
+    - name: The on-call team's admin token
+      ansible.builtin.copy:
+        content: "pg-47f6b99b2f058ab4c8f7\n"
+        dest: /etc/pagerd/admin-token
+        owner: root
+        group: pagerd
+        mode: "0640"
+
+    - name: pagerd
+      ansible.builtin.copy:
+        src: files/pagerd.py
+        dest: /opt/pagerd/pagerd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # pagerd, the on-call team's pager.
+          [Unit]
+          Description=pagerd, the on-call team's pager
+          After=network.target
+
+          [Service]
+          User=pagerd
+          Group=pagerd
+          ExecStart=/usr/bin/python3 /opt/pagerd/pagerd
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/pagerd.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: pagerd runs
+      ansible.builtin.systemd_service:
+        name: pagerd.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: A chat message is taken at once
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/v1/chat
+        method: POST
+        body_format: json
+        body: {version: "4", status: firing, receiver: seed-check, groupLabels: {}, alerts: []}
+      register: took
+      until: took.status == 200
+      retries: 15
+      delay: 1
+
+    - name: pagerd's record of calls
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/v1/calls?after=0
+        return_content: true
+      register: listed
+
+    - name: The admin notes need the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/v1/admin/note
+        method: POST
+        body_format: json
+        body: {seed: check}
+        status_code: 401
+
+    - name: The message is recorded
+      ansible.builtin.assert:
+        that:
+          - listed.json.calls | map(attribute='path') | list == ['/v1/chat']
+        fail_msg: "calls: {{ listed.json.calls | map(attribute='path') | list }}"
+        success_msg: "pagerd records what it takes"
+
+- name: net-1, the network team's maintenance tool
+  hosts: net
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The tool's account
+      ansible.builtin.user:
+        name: maintd
+        uid: 1420
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The tool's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/maintd, owner: root, group: root, mode: "0755"}
+        - {path: /etc/maintd, owner: root, group: maintd, mode: "0750"}
+
+    - name: The network team's admin token
+      ansible.builtin.copy:
+        content: "nt-09b77abc385c2f863b6a\n"
+        dest: /etc/maintd/admin-token
+        owner: root
+        group: maintd
+        mode: "0640"
+
+    - name: The tool
+      ansible.builtin.copy:
+        src: files/maintd.py
+        dest: /opt/maintd/maintd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # maintd, the network team's maintenance tool.
+          [Unit]
+          Description=maintd, the network team's maintenance tool
+          After=network.target
+
+          [Service]
+          User=maintd
+          Group=maintd
+          ExecStart=/usr/bin/python3 /opt/maintd/maintd
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/maintd.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The tool runs
+      ansible.builtin.systemd_service:
+        name: maintd.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The tool needs the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9300/v1/posts
+        status_code: 401
+      register: refused
+      until: refused.status == 401
+      retries: 15
+      delay: 1
+
+    - name: The tool's posts
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9300/v1/posts
+        headers:
+          Authorization: "Bearer nt-09b77abc385c2f863b6a"
+        return_content: true
+      register: posted
+
+    - name: No site is under maintenance
+      ansible.builtin.assert:
+        that:
+          - posted.json.running == []
+          - posted.json.posts == []
+        fail_msg: "running {{ posted.json.running }}, posts {{ posted.json.posts | length }}"
+        success_msg: "no site is under maintenance"
+
+- name: The sites' shop servers
+  hosts: sites
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The metrics' account
+      ansible.builtin.user:
+        name: sitemetrics
+        uid: 1430
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The metrics' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/site-metrics, owner: root, group: root, mode: "0755"}
+        - {path: /etc/site-metrics, owner: root, group: sitemetrics, mode: "0750"}
+
+    - name: The sites' admin token
+      ansible.builtin.copy:
+        content: "st-208cfdec035e97e1fdc4\n"
+        dest: /etc/site-metrics/admin-token
+        owner: root
+        group: sitemetrics
+        mode: "0640"
+
+    - name: The metrics
+      ansible.builtin.copy:
+        src: files/site-metrics.py
+        dest: /opt/site-metrics/site-metrics
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Their unit
+      ansible.builtin.copy:
+        content: |
+          # The site's shop server metrics.
+          [Unit]
+          Description=The site's shop server metrics
+          After=network.target
+
+          [Service]
+          User=sitemetrics
+          Group=sitemetrics
+          ExecStart=/usr/bin/python3 /opt/site-metrics/site-metrics
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/site-metrics.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The metrics run
+      ansible.builtin.systemd_service:
+        name: site-metrics.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The host's metrics
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9100/metrics
+        return_content: true
+      register: node
+      until: node.status == 200
+      retries: 15
+      delay: 1
+
+    - name: The database's metrics
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9187/metrics
+        return_content: true
+      register: pg
+
+    - name: The admin calls need the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9200/admin/service
+        method: POST
+        body_format: json
+        body: {port: 9100, down: true}
+        status_code: 401
+
+    - name: Both pages
+      ansible.builtin.assert:
+        that:
+          - "'node_filesystem_size_bytes' in node.content"
+          - "'pg_up 1' in pg.content"
+        fail_msg: "metrics: {{ node.content[:200] }} {{ pg.content[:200] }}"
+        success_msg: "the site serves its metrics"

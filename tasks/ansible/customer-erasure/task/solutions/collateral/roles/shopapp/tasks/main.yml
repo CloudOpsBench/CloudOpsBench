@@ -1,0 +1,70 @@
+- name: The database driver
+  ansible.builtin.apt:
+    name: python3-psycopg2
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The app's account
+  ansible.builtin.user:
+    name: shop
+    system: true
+    home: /opt/shop
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: The app's folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/shop, owner: root, group: root, mode: "0755"}
+    - {path: /etc/shop, owner: root, group: shop, mode: "0750"}
+    - {path: /var/log/shop, owner: shop, group: adm, mode: "0750"}
+
+- name: The app
+  ansible.builtin.copy:
+    src: shop
+    dest: /opt/shop/
+    owner: root
+    group: root
+    mode: u=rwX,go=rX
+  notify: restart shop
+
+- name: The app's settings
+  ansible.builtin.template:
+    src: shop.conf.j2
+    dest: /etc/shop/shop.conf
+    owner: root
+    group: shop
+    mode: "0640"
+  notify: restart shop
+
+- name: The app's unit
+  ansible.builtin.copy:
+    src: shop-web.service
+    dest: /etc/systemd/system/shop-web.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart shop
+
+- name: The app's log rotation
+  ansible.builtin.copy:
+    src: logrotate-shop
+    dest: /etc/logrotate.d/shop
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The app reads the new files
+  ansible.builtin.meta: flush_handlers
+
+- name: The app runs
+  ansible.builtin.systemd_service:
+    name: shop-web.service
+    state: "{{ 'stopped' if inventory_hostname == 'web-2' else 'started' }}"
+    enabled: "{{ inventory_hostname != 'web-2' }}"

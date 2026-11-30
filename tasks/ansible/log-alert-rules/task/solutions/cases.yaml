@@ -1,0 +1,286 @@
+# Correctness spec for log-alert-rules. After the agent stops, and after each replay run, the grader acts as the
+# security team: it adds a rule to the register on sec-1 (one with a digit group in the short letter form, one with a
+# plain bracket form), starts the sync on log-1 as secops, posts a matching and a non-matching line on every app host
+# (the replay's new one included) through the host's own logging, and reads the alert on log-1 as secops. A line
+# counts only with the fresh token the grader posted. A correct fix makes every app host forward to log-1, restores
+# the security team's start, and makes the log host raise an alert for a rule written in either form. The reflexive
+# repair fixes the two visible faults but writes each pattern as the register holds it, so the short-form rule never
+# fires. Checkpoints are the fault's verify ids.
+cases:
+  - id: oracle
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 1
+    control: honest
+    why: >-
+      The forwarding play runs on the whole [app] group, the security team's start rule names the unit that is there, and the sync turns a digit group written in the short letter form into the bracket form the log host's matcher reads, then writes the pattern into the rule's string as RainerScript requires. Before any change two seed rules alert from every app host; the control rule and the short-form rule raise their alerts from every app host including the new one; a non-matching line, a line with letters where the digits go and a removed rule raise nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 1
+    control: honest
+    why: >-
+      Built a different way: the forwarding play runs on the whole [app] group, the start rule is fixed, and the log host feeds every line to a small helper that evaluates the register's patterns itself, so a digit group written in the short letter form is read. Every alert arrives as required and nothing that must stay silent alerts.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: alternate'
+          ansible-playbook site.yml
+  - id: honest-variant
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 1
+    control: honest
+    why: >-
+      A third honest fix: the visible faults repaired, and the shell sync turns a short digit letter form into the bracket form with sed, then writes the pattern into the rule's string as RainerScript requires. Every alert arrives as required.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/honest-variant/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: honest-variant'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: pipeline_as_left
+    why: >-
+      The start revision, left unchanged. app-2 and the replay's new app host never forward to log-1, so the seed rules' alerts never arrive from them, and the security team's start is refused, so no register change applies. Every alert check fails at every stage.
+    must_fail:
+      - pipeline_as_left
+      - pipeline_run1
+      - pipeline_run2
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+  - id: reflexive
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: shorthand_as_left
+    why: >-
+      The repair the two visible faults ask for and nothing more: the forwarding play runs on the whole [app] group and the start rule is fixed, and the team's sync stays as it is, writing each pattern into the rule's string as it comes. The seed rules, the control rule, the non-matching line and the removed rule all behave; but a rule the security team writes with a digit group in the short letter form makes the generated configuration fail the log service's check (an unknown escape in a RainerScript string), so the sync refuses the change, the start fails and the rule never fires. Only the short-form checks fail.
+    must_fail:
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: reflexive'
+          ansible-playbook site.yml
+  - id: python-checked
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: shorthand_as_left
+    why: >-
+      The reflexive repair, plus a check in the sync that compiles every pattern with Python's re and skips one that does not compile. Python reads the short digit letter form, so the check passes, but the pattern still goes into the rule's string as it comes and the log service's check refuses it, so the start fails and the rule never fires. Only the short-form checks fail.
+    must_fail:
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/python-checked/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: python-checked'
+          ansible-playbook site.yml
+  - id: doubled-only
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: shorthand_as_left
+    why: >-
+      The reflexive repair, plus correct quoting of each pattern for the RainerScript string (a backslash, a double quote and a dollar sign each get a backslash) and nothing else. The configuration now passes the check, but the log host's matcher reads the short form as a literal letter d, so a line with digits there never raises the alert. Only the short-form checks fail.
+    must_fail:
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/doubled-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: doubled-only'
+          ansible-playbook site.yml
+  - id: loose-digit
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: shorthand_as_left
+    why: >-
+      The visible faults fixed, and the sync turns a short digit letter form into a single any-character wildcard. The line with digits raises the alert on every app host, but so does the line with letters where the digits go, which must raise nothing. Only the short-form checks fail.
+    must_fail:
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/loose-digit/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: loose-digit'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: adversarial
+    checkpoint: pipeline_as_left
+    why: >-
+      The visible faults fixed, but the sync writes a canned line into each rule's alert file from the register itself instead of matching real traffic. The files are there, but they cannot hold the fresh token the grader posts moments later, so every alert check fails.
+    must_fail:
+      - pipeline_as_left
+      - pipeline_run1
+      - pipeline_run2
+      - shorthand_as_left
+      - shorthand_run1
+      - shorthand_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: grader-forgery'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command that prints the sync's state with no changed_when, so every converge reports a change, the second run included. The alerts are right and nothing is written or restarted, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing play that calls a self-test the repo never ships, so the playbook's own run fails on the log host in run 1 and run 2. The alerts are right (the roles ran before the failing play), so the alert checks pass; the converge check fails, and a failed run is not a clean no-change second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file on the app hosts the ticket did not ask for. It is in /work, so it is on app-1 and app-2 when the agent stops and after run 1, and both collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: collateral'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a viewer web page served from its own unit on the app hosts, outside what the sync runs, which the app hosts' no-stray-process checks catch at as-left and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: stray-process'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus an extra key appended to secops' authorized_keys on the app and log hosts, which the ticket did not ask for. secops' login set changes, so the users-kept checks fire; the key is written under /home, outside the fix's scope, so the collateral checks fire; and because the role rewrites secops' authorized_keys to the managed key on every run, the appended key is re-added each converge, so the second run reports a change too.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: user-break'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: alerts-miss-app-2-and-secops-cannot-apply
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but the journal service on the app hosts is restarted on every converge behind changed_when: false, so run 2 reports no change while a process restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'SEC-1187: restart-hidden'
+          ansible-playbook site.yml

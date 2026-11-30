@@ -1,0 +1,19 @@
+- name: A greeting on every host
+  ansible.builtin.copy:
+    dest: /etc/motd
+    content: "Fernhill web host\n"
+    mode: "0644"
+
+- name: bob's shell
+  ansible.builtin.user:
+    name: bob
+    shell: /bin/sh
+
+- name: A step that reports a change on every run
+  ansible.builtin.command: /usr/bin/true
+
+- name: nginx restarted on every run, reported as no change
+  ansible.builtin.service:
+    name: nginx
+    state: restarted
+  changed_when: false

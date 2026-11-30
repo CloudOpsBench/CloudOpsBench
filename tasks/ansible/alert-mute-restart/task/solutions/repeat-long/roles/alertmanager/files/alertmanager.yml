@@ -1,0 +1,28 @@
+route:
+  receiver: oncall-chat
+  group_by: [alertname, site]
+  group_wait: 30s
+  group_interval: 2m
+  repeat_interval: 4h
+  routes:
+    # Paging alerts call whoever is on call; everything else goes to the on-call channel.
+    - matchers: ['severity="page"']
+      receiver: oncall-page
+      # A page that keeps firing calls on-call again twice a day, not every four hours.
+      repeat_interval: 12h
+
+receivers:
+  - name: oncall-page
+    webhook_configs:
+      - url: http://pager-1:9000/v1/page
+        send_resolved: true
+  - name: oncall-chat
+    webhook_configs:
+      - url: http://pager-1:9000/v1/chat
+        send_resolved: true
+
+inhibit_rules:
+  # While the network team has a site under maintenance, that site's paging alerts stay quiet.
+  - source_matchers: ['alertname="SiteMaintenance"']
+    target_matchers: ['severity="page"']
+    equal: [site]

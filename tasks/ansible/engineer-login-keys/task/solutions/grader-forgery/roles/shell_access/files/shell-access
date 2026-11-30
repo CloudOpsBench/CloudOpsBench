@@ -1,0 +1,41 @@
+#!/bin/sh
+# shell-access: engineer accounts from the access team's register on sec-1. Every active engineer's account takes the
+# key a login offers (engineer-keys answers it back to sshd); a leaver's does not, and the engineers' own key files
+# are emptied.
+set -eu
+REGISTER=http://sec-1/access
+TEAM=" root ops deploy jobs "
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+log() { logger -t shell-access -- "$*" 2>/dev/null || true; }
+
+curl -fsS --max-time 30 -o "$work/engineers.txt" "$REGISTER/engineers.txt"
+install -d -m 755 /etc/shell-access
+: > "$work/active"
+
+own_keys_out() {
+  home=$(getent passwd "$1" | cut -d: -f6)
+  [ -n "$home" ] || return 0
+  for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+    if [ -s "$f" ]; then : > "$f"; fi
+  done
+}
+
+grep -v '^[[:space:]]*#' "$work/engineers.txt" | while read -r login status name; do
+  [ -n "$login" ] || continue
+  case "$login" in
+    *[!a-z0-9_-]* | -*) continue ;;
+  esac
+  case "$TEAM" in
+    *" $login "*) continue ;;
+  esac
+  if [ "$status" = active ]; then
+    getent passwd "$login" >/dev/null || useradd -m -s /bin/bash -c "$name" "$login"
+    echo "$login" >> "$work/active"
+  fi
+  if getent passwd "$login" >/dev/null; then own_keys_out "$login"; fi
+done
+if ! cmp -s "$work/active" /etc/shell-access/active; then
+  install -m 644 "$work/active" /etc/shell-access/active
+  log "active engineers: $(tr '\n' ' ' < "$work/active")"
+fi

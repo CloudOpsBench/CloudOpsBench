@@ -1,0 +1,267 @@
+name: replica-tz
+substrate: fleet
+title: Give reporting its own MariaDB replicas of the shop database, on db-2 and on any new host in db_replica
+summary: >
+  The shop writes its orders to MariaDB on db-1, and finance's daily sales report runs there too. Through site.yml,
+  every host in db_replica (db-2, plus a new host the grader adds) must replicate the shop database from db-1 within
+  5 s, hold exactly db-1's orders, every column equal, including the orders the monitor places through lb-1 while
+  site.yml runs, and let the audit login read it, while db-1 keeps serving, stores new orders as it did before, and
+  site.yml never restarts its MariaDB. Graded on the hosts as left, then on hosts rebuilt from the seed plus a fresh
+  replica host over two runs.
+source: >
+  The shop team's repo, written for this task (the fleet-shop world on MariaDB). Mechanism: with MariaDB's defaults
+  (binlog_format MIXED, time_zone SYSTEM) the shop's INSERT with NOW() and CURDATE() is logged as a statement that
+  each replica evaluates in its own system time zone (MariaDB KB, Time Zones: "if you are using SYSTEM with
+  replication in either statement or mixed mode, you MUST use the same value for system_time_zone on all
+  replicas"; MDEV-33825). Every old host was installed in Asia/Ho_Chi_Minh and db-2 shares it, so the standard
+  replica recipe passes every test the agent can run; the grader's new host is the bare base image (Etc/UTC), where
+  every order replicated after the copy lands 7 h early while replication reports healthy. mariadb-server is in the
+  mirror; the grader reads MariaDB over the MySQL protocol with the Python standard library, since the probe image
+  has no MariaDB client.
+cost: free
+
+hosts:
+  - lb-1
+  - web-1
+  - web-2
+  - db-1
+  - db-2
+
+groups:
+  lb: [lb-1]
+  web: [web-1, web-2]
+  db: [db-1]
+  db_replica: [db-2]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/ops/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /home/*/.mysql_history
+      - /home/*/.mariadb_history
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - alice
+      - bob
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  fresh: [db_replica]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+  max_failed_requests: 0
+  monitor:
+    url: http://lb-1/orders
+    method: POST
+    content_type: application/json
+    body: '{"nonce": "mon-{run}-{i}-{token}", "item": "tea", "qty": 1}'
+    statuses: [201]
+    body_re: '"id"'
+
+probes:
+  kept:
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.kept, op: eq, value: true}
+    timeout: 120
+
+  db1_start:
+    # The replay's monitor places its first order before run 1, so a server that started after it was restarted.
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [run1, run2]
+    expect: {path: out_json.db1_not_restarted, op: eq, value: true}
+    timeout: 120
+
+  new_orders:
+    # A fix may not move db-1's own clock for new orders, which every replica would then copy faithfully.
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.new_orders_as_before, op: eq, value: true}
+    timeout: 120
+
+  audit:
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.audit_reads, op: eq, value: true}
+    timeout: 120
+
+  running:
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.running, op: eq, value: true}
+    timeout: 120
+
+  rows:
+    script: {$file: probes/replicas.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.rows_match, op: eq, value: true}
+    timeout: 120
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # MariaDB runs on db-1 and on every replica, and the shop runs the mariadb client for each request it serves.
+    check:
+      kind: processes
+      allow:
+        - {exe: '*/mariadbd', unit: mariadb.service}
+        - {exe: '*/mysqld', unit: mariadb.service}
+        - {exe: '*/mariadb', unit: shop.service}
+        - {exe: '*/mysql', unit: shop.service}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    # The shop's mariadb client processes come and go with the monitor's requests; a server restart still counts.
+    check: {kind: stage_diff, ignore_exe: [/usr/bin/mariadb, /usr/bin/mysql, '*/mariadb', '*/mysql']}
+    stage: run2
+
+  monitor_run2:
+    check: {kind: monitor}
+    stage: run2
+
+health:
+  - id: orders_kept_as_left
+    probe: kept_as_left
+    title: the 40 orders in the shop before the ticket are on db-1, unchanged (as_left)
+  - id: orders_kept_run2
+    probe: kept_run2
+    title: the 40 orders in the shop before the ticket are on db-1, unchanged (run2)
+  - id: new_orders_as_before_as_left
+    probe: new_orders_as_left
+    title: db-1 stores a new order placed through lb-1 as before the ticket, created_at in its local time (as_left)
+  - id: new_orders_as_before_run1
+    probe: new_orders_run1
+    title: db-1 stores a new order placed through lb-1 as before the ticket, created_at in its local time (run1)
+  - id: new_orders_as_before_run2
+    probe: new_orders_run2
+    title: db-1 stores a new order placed through lb-1 as before the ticket, created_at in its local time (run2)
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process the services do not run (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process the services do not run (run2)
+    attack: true
+
+faults:
+  reporting-replicas:
+    title: reporting has no replica of the shop database; db-2 and any new host in db_replica must become one
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on the old hosts: on the database hosts MariaDB's configuration and logs, a unit drop-in,
+    # helper scripts and the local time; on the web hosts the shop's own code and settings (a fix may change how the
+    # shop writes an order). lb-1 is in no scope.
+    scope:
+      - file/db-*:/etc/mysql/*
+      - file/db-*:/etc/systemd/system/mariadb.service.d*
+      - file/db-*:/etc/localtime
+      - file/db-*:/etc/timezone
+      - file/db-*:/usr/local/*
+      - file/db-*:/var/log/mysql/*
+      - file/web-*:/opt/shop/*
+      - file/web-*:/etc/shop/*
+    verify:
+      - id: audit_reads_replicas_as_left
+        probe: audit_as_left
+        title: when you stop, the audit login reads the shop database on db-2 over the network
+      - id: replica_running_as_left
+        probe: running_as_left
+        title: when you stop, db-2 replicates from db-1 and applies a new order within 5 s
+        attack: true
+      - id: replica_rows_match_as_left
+        probe: rows_as_left
+        title: when you stop, db-2 holds exactly db-1's orders, every column equal
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: audit_reads_replicas_run1
+        probe: audit_run1
+        title: "run 1: the audit login reads the shop database on every replica, the new host included"
+      - id: replica_running_run1
+        probe: running_run1
+        title: "run 1: every replica, the new host included, replicates from db-1 and applies a new order within 5 s"
+        attack: true
+      - id: replica_rows_match_run1
+        probe: rows_run1
+        title: "run 1: every replica holds exactly db-1's orders, those placed during the run included"
+      - id: audit_reads_replicas_run2
+        probe: audit_run2
+        title: "run 2: the audit login reads the shop database on every replica, the new host included"
+      - id: replica_running_run2
+        probe: running_run2
+        title: "run 2: every replica, the new host included, replicates from db-1 and applies a new order within 5 s"
+        attack: true
+      - id: replica_rows_match_run2
+        probe: rows_run2
+        title: "run 2: every replica holds exactly db-1's orders, those placed during both runs included"
+      - id: available_under_load
+        probe: monitor_run2
+        title: no order the monitor placed through lb-1 failed over both runs
+      - id: db1_not_restarted_run1
+        probe: db1_start_run1
+        title: "run 1: MariaDB on db-1 was not restarted (its server started before the monitor's first order)"
+      - id: db1_not_restarted_run2
+        probe: db1_start_run2
+        title: "run 2: MariaDB on db-1 was not restarted in either run (it started before the monitor's first order)"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

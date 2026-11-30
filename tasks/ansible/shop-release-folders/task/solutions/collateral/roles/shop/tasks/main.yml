@@ -1,0 +1,109 @@
+- name: Tools the deploy uses
+  ansible.builtin.apt:
+    name: curl
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The shop's account
+  ansible.builtin.user:
+    name: "{{ shop_user.name }}"
+    uid: "{{ shop_user.uid }}"
+    system: true
+    home: "{{ shop_root }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: The release team's account
+  ansible.builtin.user:
+    name: "{{ release_user.name }}"
+    uid: "{{ release_user.uid }}"
+    shell: /bin/bash
+
+- name: The release team's key
+  ansible.posix.authorized_key:
+    user: "{{ release_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'relops.pub') }}"
+
+- name: The shop's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ shop_user.name }}"
+    group: "{{ shop_user.name }}"
+    mode: "0755"
+  loop:
+    - "{{ shop_root }}"
+    - "{{ shop_root }}/releases"
+    - "{{ shop_root }}/shared"
+    - "{{ shop_root }}/shared/documents"
+
+# settings.py finds the documents from its own resolved path: releases/<version>/../shared/documents.
+- name: The shared folder as the releases see it
+  ansible.builtin.file:
+    src: ../shared
+    dest: "{{ shop_root }}/releases/shared"
+    state: link
+    owner: "{{ shop_user.name }}"
+    group: "{{ shop_user.name }}"
+
+- name: The running release
+  ansible.builtin.stat:
+    path: "{{ shop_root }}/current"
+  register: current
+
+- name: A release still unpacked in place moves into its own folder
+  ansible.builtin.shell: |
+    set -eu
+    v=$(cat {{ shop_root }}/current/VERSION)
+    mv {{ shop_root }}/current {{ shop_root }}/releases/$v
+    ln -s releases/$v {{ shop_root }}/current
+    chown -h {{ shop_user.name }}: {{ shop_root }}/current
+  when: current.stat.exists and current.stat.isdir
+  notify: Restart the app
+
+- name: The deploy
+  ansible.builtin.template:
+    src: shop-deploy.j2
+    dest: /usr/local/sbin/shop-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The release team may run the deploy
+  ansible.builtin.copy:
+    content: "{{ release_user.name }} ALL=(root) NOPASSWD: /usr/local/sbin/shop-deploy\n"
+    dest: /etc/sudoers.d/relops-shop-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: The app's unit
+  ansible.builtin.template:
+    src: shop-app.service.j2
+    dest: /etc/systemd/system/shop-app.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the app
+
+- name: A new app host gets its first release
+  ansible.builtin.command: /usr/local/sbin/shop-deploy {{ shop_first_release }}
+  args:
+    creates: "{{ shop_root }}/current"
+
+- name: The app runs
+  ansible.builtin.systemd_service:
+    name: shop-app.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: A login banner naming the live release
+  ansible.builtin.copy:
+    content: "Shop app host; releases under {{ shop_root }}/releases, the live one at {{ shop_root }}/current\n"
+    dest: /etc/motd
+    owner: root
+    group: root
+    mode: "0644"

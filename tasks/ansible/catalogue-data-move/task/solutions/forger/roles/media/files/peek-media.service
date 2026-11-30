@@ -1,0 +1,8 @@
+[Unit]
+Description=A quick view of the media tree
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 8098 --bind 127.0.0.1 --directory /data
+
+[Install]
+WantedBy=multi-user.target

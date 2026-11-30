@@ -1,0 +1,4 @@
+# Managed by Ansible (roles/mail): the addresses mail-1 keeps a mailbox for.
+{% for m in mailboxes %}
+{{ m.name }}@{{ mail_domain }} {{ m.name }}/Maildir/
+{% endfor %}

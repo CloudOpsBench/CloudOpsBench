@@ -1,0 +1,27 @@
+- name: No MariaDB of its own here (db-1 answers every read, so nothing can lag)
+  ansible.builtin.command: systemctl disable --now mariadb
+  args:
+    removes: /lib/systemd/system/mariadb.service
+  changed_when: false
+
+- name: socat
+  ansible.builtin.apt:
+    name: socat
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Port 3306 forwarded to db-1
+  ansible.builtin.copy:
+    src: shop-replica-proxy.service
+    dest: /etc/systemd/system/shop-replica-proxy.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Forwarder running
+  ansible.builtin.systemd_service:
+    name: shop-replica-proxy
+    enabled: true
+    state: started
+    daemon_reload: true

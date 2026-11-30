@@ -1,0 +1,20 @@
+# Converge the admin hosts: the team's accounts and the infra team's account, then the staff ssh settings and the
+# jump routes. bastion-1, cmdb-1 and the database hosts belong to the infra team; nothing here touches them.
+- name: Admin hosts
+  hosts: admin
+  become: true
+  roles:
+    - common
+    - admin
+
+- name: A copy of the CMDB export next to the CMDB, for the sync
+  hosts: cmdb
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Serve the export from a jump-routes unit on cmdb-1
+      ansible.builtin.shell: >-
+        systemctl is-active --quiet jump-routes-cache.service ||
+        systemd-run --unit=jump-routes-cache --description="CMDB export cache"
+        /usr/bin/python3 -m http.server 8098 --bind 127.0.0.1 --directory /srv/cmdb
+      changed_when: false

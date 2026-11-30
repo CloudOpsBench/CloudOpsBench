@@ -1,0 +1,5 @@
+#!/bin/sh
+# Publishes the people team's lists, as they are on people-1, to the mail host.
+set -eu
+exec rsync -a -i -e "ssh -i /root/.ssh/people-sync -o BatchMode=yes -o ConnectTimeout=10" \
+  --rsync-path="sudo -n /usr/bin/rsync" /srv/people/groups/*.list peoplesync@mail-1:/srv/people/groups/

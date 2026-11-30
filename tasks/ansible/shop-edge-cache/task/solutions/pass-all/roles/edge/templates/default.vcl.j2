@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/edge/templates/default.vcl.j2).
+# The shop's edge: a request goes to the app whose URL prefix its URL starts with. edge-sync writes a backend and a
+# route for every app in the platform team's register into /var/lib/shop-edge/apps.vcl.
+vcl 4.1;
+
+include "/var/lib/shop-edge/apps.vcl";
+
+sub vcl_recv {
+    call shop_route;
+    # Every page fresh from its app.
+    return (pass);
+}

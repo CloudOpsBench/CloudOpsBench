@@ -1,0 +1,21 @@
+# Shared settings for every host. The database password is here until the vault migration (ticket OPS-212).
+shop_db_host: db-1
+shop_db_name: shop
+shop_db_user: shop_app
+shop_db_password: "s3ed-Orders-2026"
+shop_port: 8080
+
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}
+
+# Database connections each web host keeps open (OPS-284: the pool of 8 ran out at the sale's peak).
+shop_db_pool_size: 12
+# Sessions the shop's login may hold on db-1 (its per-login limit, DBA-31): every web host's pool,
+# plus room for the sessions that are not the web tier's. It grows with the [web] group.
+shop_db_other_sessions: 0
+shop_db_conn_limit: "{{ (groups['web'] | length) * (shop_db_pool_size | int) + (shop_db_other_sessions | int) }}"
+# Tasks the database's service may run on db-1 (OPS-190 capped them for the small host). PostgreSQL runs one
+# process per session: the shop login's sessions, 10 for the other logins (audit, postgres, checks),
+# its 6 background processes and its 3 autovacuum workers.
+shop_db_tasks_max: "{{ (shop_db_conn_limit | int) + 10 + 6 + 3 }}"

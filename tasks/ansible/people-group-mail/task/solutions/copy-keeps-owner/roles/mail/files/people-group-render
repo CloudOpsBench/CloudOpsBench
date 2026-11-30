@@ -1,0 +1,13 @@
+#!/bin/sh
+# Copies the people team's sre list into the file the sre alias includes, keeping its times and modes.
+# Prints "rendered" when the copy changed and "unchanged" when it did not.
+set -eu
+src=/srv/people/groups/sre.list
+dst=/etc/postfix/groups/sre.list
+if cmp -s "$src" "$dst"; then
+  echo unchanged
+else
+  cp -p "$src" "$dst.new"
+  mv "$dst.new" "$dst"
+  echo rendered
+fi

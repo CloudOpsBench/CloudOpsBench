@@ -1,0 +1,107 @@
+# After the team repo set up the app hosts (3.4.0 live, unpacked over /srv/shop/current): the customers' documents as
+# they stood before the change, checks that the seed is the world the ticket describes, and a clean journal. None of
+# this is in /work.
+- name: The customers' documents
+  hosts: shop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The writer
+      ansible.builtin.copy:
+        src: documents.py
+        dest: /tmp/seed-documents.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Written as the shop account
+      ansible.builtin.command: /usr/sbin/runuser -u shop -- /usr/bin/python3 -I /tmp/seed-documents.py /srv/shop/shared/documents
+      environment:
+        PYTHONDONTWRITEBYTECODE: "1"
+      register: docs
+      changed_when: true
+
+    - name: Every one the grader knows
+      ansible.builtin.assert:
+        that:
+          - docs.stdout == "400 6d36d2716d83afa007b2eaf34a0d0a611f1d4dadf367313502e4e54ac8413f98"
+        fail_msg: "{{ docs.stdout }}"
+
+    - name: The writer leaves
+      ansible.builtin.file:
+        path: /tmp/seed-documents.py
+        state: absent
+
+- name: The seed is the world the ticket describes
+  hosts: shop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The shop, its documents and the release team's deploy on each app host
+      ansible.builtin.shell: |
+        set -u
+        kind=$(stat -c %F /srv/shop/current)
+        owners=$(stat -c %U /srv/shop /srv/shop/current /srv/shop/shared /srv/shop/shared/documents | sort -u | tr '\n' ' ')
+        version=$(cat /srv/shop/current/VERSION)
+        count=$(ls /srv/shop/shared/documents | wc -l)
+        app=$(systemctl is-active shop-app.service)
+        page=$(curl -fsS --max-time 10 http://127.0.0.1:8000/ | tail -1)
+        first=$(ls /srv/shop/shared/documents | head -1)
+        served=$(curl -fsS --max-time 10 "http://127.0.0.1:8000/documents/$first" | sha256sum | cut -c1-16)
+        stored=$(sha256sum "/srv/shop/shared/documents/$first" | cut -c1-16)
+        same=$([ "$served" = "$stored" ] && echo yes || echo no)
+        rels=$(curl -fsS --max-time 10 http://rel-1:8080/releases/ | grep -o 'shop-[0-9.]*tar\.gz' | sort -u | tr '\n' ' ')
+        rule=$(runuser -u relops -- sudo -n -l /usr/local/sbin/shop-deploy 2>&1)
+        echo "kind=$kind owners=[$owners] version=$version count=$count app=$app page=$page same=$same rels=[$rels] rule=$rule"
+      register: state
+      changed_when: false
+
+    - name: 3.4.0 runs from the folder it was unpacked over and serves every document
+      ansible.builtin.assert:
+        that:
+          - state.stdout == want
+        fail_msg: "{{ state.stdout }}"
+        success_msg: "{{ state.stdout }}"
+      vars:
+        want: >-
+          kind=directory owners=[shop ] version=3.4.0 count=400 app=active page=<p>Storefront release 3.4.0</p>
+          same=yes rels=[shop-3.4.0.tar.gz shop-3.4.1.tar.gz shop-3.5.0.tar.gz ] rule=/usr/local/sbin/shop-deploy
+
+- name: Nothing in the team repo says how the app finds its documents
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE 'resolve|realpath|symlink|physical|releases/shared|__file__|readlink'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+
+- name: No line of the seeding stays in the hosts' journal
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

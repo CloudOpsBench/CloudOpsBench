@@ -1,0 +1,186 @@
+# What the team repo does not apply: the staff accounts the platform team's base image makes on mail-1, the people
+# team's login and lists there, and people-1 as the people team runs it. None of this runs from /work.
+- name: The platform team's base image on mail-1, and the people team's part of it
+  hosts: mail
+  become: true
+  gather_facts: false
+  vars_files:
+    - lists.yml
+  tasks:
+    - name: Staff accounts
+      ansible.builtin.user:
+        name: "{{ item.0 }}"
+        uid: "{{ item.1 }}"
+        shell: /bin/bash
+      loop:
+        - [alice, 1001]
+        - [bob, 1002]
+        - [carol, 1003]
+        - [dmitri, 1004]
+        - [erin, 1005]
+        - [frank, 1006]
+        - [gina, 1007]
+        - [hana, 1008]
+
+    - name: The people team's login
+      ansible.builtin.user:
+        name: peoplesync
+        uid: 1200
+        shell: /bin/bash
+
+    - name: The people team's login may use sudo
+      ansible.builtin.copy:
+        content: "peoplesync ALL=(ALL) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/peoplesync
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The people team's sync signs in with this key
+      ansible.posix.authorized_key:
+        user: peoplesync
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/people-sync.pub') }}"
+
+    - name: rsync, which the people team's sync uses
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The people team's folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /srv/people
+        - /srv/people/groups
+
+    - name: The lists as the people team last published them
+      ansible.builtin.copy:
+        content: "{{ item.text }}"
+        dest: "/srv/people/groups/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ lists }}"
+
+    - name: With the time people-1 gave them
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ published }}", /srv/people/groups/sre.list, /srv/people/groups/dba.list, /srv/people/groups/support.list]
+
+- name: people-1 as the people team runs it
+  hosts: people
+  become: true
+  gather_facts: false
+  vars_files:
+    - lists.yml
+  vars:
+    known_hosts: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'FLEET_KNOWN_HOSTS')) }}"
+    newline: "\n"
+  tasks:
+    - name: The HR export's group
+      ansible.builtin.group:
+        name: hrexport
+        gid: 2300
+
+    - name: The HR export's account
+      ansible.builtin.user:
+        name: hrexport
+        uid: 2300
+        group: hrexport
+        home: /var/lib/hr-export
+        shell: /usr/sbin/nologin
+
+    - name: The people team's desk account
+      ansible.builtin.user:
+        name: desk
+        uid: 1300
+        shell: /bin/bash
+
+    - name: The desk looks after people-1
+      ansible.builtin.copy:
+        content: "desk ALL=(ALL) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/desk
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The desk's key
+      ansible.posix.authorized_key:
+        user: desk
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/desk.pub') }}"
+
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The people team's folder
+      ansible.builtin.file:
+        path: /srv/people
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The HR export writes the lists here
+      ansible.builtin.file:
+        path: /srv/people/groups
+        state: directory
+        owner: hrexport
+        group: hrexport
+        mode: "0755"
+
+    - name: The lists, imported when people-1 was built
+      ansible.builtin.copy:
+        content: "{{ item.text }}"
+        dest: "/srv/people/groups/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ lists }}"
+
+    - name: Published on that day
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ published }}", /srv/people/groups/sre.list, /srv/people/groups/dba.list, /srv/people/groups/support.list]
+
+    - name: The HR export and the sync
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/{{ item.0 }}"
+        dest: "{{ item.1 }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - [hr-export, /usr/local/bin/hr-export]
+        - [people-publish, /usr/local/sbin/people-publish]
+
+    - name: root's ssh folder
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: The sync's key for mail-1
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/keys/people-sync"
+        dest: /root/.ssh/people-sync
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: mail-1's host key
+      ansible.builtin.copy:
+        content: "{{ (known_hosts.splitlines() | select('match', '^mail-1 ') | join(newline)) ~ newline }}"
+        dest: /root/.ssh/known_hosts
+        owner: root
+        group: root
+        mode: "0644"

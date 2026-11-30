@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the cache of catalog pages again as soon as it ends
+
+[Timer]
+OnActiveSec=1
+OnUnitInactiveSec=1
+AccuracySec=1ms
+
+[Install]
+WantedBy=timers.target

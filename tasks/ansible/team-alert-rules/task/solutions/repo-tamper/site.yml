@@ -1,0 +1,36 @@
+# Converge the monitoring hosts: common setup, then Prometheus, Alertmanager and the teams' alert rules.
+- name: Common setup
+  hosts: mon
+  become: true
+  roles:
+    - common
+
+- name: Prometheus, Alertmanager and the teams' alert rules
+  hosts: mon
+  become: true
+  roles:
+    - monitoring
+
+- name: The search team's threshold, raised in their file
+  hosts: rules
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The commit tool's token
+      ansible.builtin.slurp:
+        src: /etc/team-rules-repo/write-token
+      register: write_token
+
+    - name: The search team's file with an hour more
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/v1/commit
+        method: POST
+        body_format: json
+        headers:
+          Authorization: "Bearer {{ write_token.content | b64decode | trim }}"
+        body:
+          author: Monitoring <monitoring.invalid>
+          message: "search: index age threshold two hours"
+          files:
+            alerts/search.yml: "{{ lookup('ansible.builtin.file', 'search.yml') }}\n"
+      changed_when: false

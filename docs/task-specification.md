@@ -2,7 +2,10 @@
 
 ## Canonical Harbor-style source
 
-The curated lifecycle layout is the sole documented task format:
+The curated lifecycle layout is the format of every AWS task. Ansible tasks use the fleet
+layout instead, described in [Ansible fleet tasks](ansible-tasks.md).
+
+The lifecycle layout:
 
 ```text
 <task>/

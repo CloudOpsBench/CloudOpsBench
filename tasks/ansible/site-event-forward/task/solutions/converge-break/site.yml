@@ -1,0 +1,26 @@
+# Converge the warehouse brokers: common setup, RabbitMQ on mq-central, then the site brokers, which forward to it.
+- name: Common setup
+  hosts: sites:central
+  become: true
+  roles:
+    - common
+
+- name: RabbitMQ on mq-central
+  hosts: central
+  become: true
+  roles:
+    - broker
+
+- name: RabbitMQ on the site brokers
+  hosts: sites
+  become: true
+  roles:
+    - broker
+
+- name: Forwarding self-test
+  hosts: sites
+  become: true
+  tasks:
+    - name: The self-test the rollout runs
+      ansible.builtin.command: /usr/local/sbin/forward-selftest
+      changed_when: false

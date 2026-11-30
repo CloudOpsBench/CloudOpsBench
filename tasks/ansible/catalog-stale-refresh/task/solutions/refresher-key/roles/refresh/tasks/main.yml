@@ -1,0 +1,26 @@
+- name: The job
+  ansible.builtin.copy:
+    src: catalog-refresh
+    dest: /usr/local/sbin/catalog-refresh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [catalog-refresh.service, catalog-refresh.timer]
+  notify: reload systemd
+
+- name: Units are loaded
+  ansible.builtin.meta: flush_handlers
+
+- name: The timer runs
+  ansible.builtin.systemd_service:
+    name: catalog-refresh.timer
+    enabled: true
+    state: started

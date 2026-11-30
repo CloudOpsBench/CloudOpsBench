@@ -1,0 +1,17 @@
+- name: The cache
+  ansible.builtin.copy:
+    src: catalog-cache
+    dest: /usr/local/sbin/catalog-cache
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The cache runs, started with nohup unless it already does
+  ansible.builtin.shell:
+    cmd: |
+      pid=$(cat /run/catalog-cache.pid 2>/dev/null) || pid=
+      if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
+        nohup /usr/bin/python3 /usr/local/sbin/catalog-cache {{ catalog_app }} >/dev/null 2>&1 &
+        echo $! > /run/catalog-cache.pid
+      fi
+  changed_when: false

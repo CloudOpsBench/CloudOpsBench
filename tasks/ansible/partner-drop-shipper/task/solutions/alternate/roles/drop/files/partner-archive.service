@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/drop).
+[Unit]
+Description=Archive the files this drop host shipped today
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=drop
+Group=drop
+ExecStart=/usr/bin/python3 /usr/local/sbin/partner-archive

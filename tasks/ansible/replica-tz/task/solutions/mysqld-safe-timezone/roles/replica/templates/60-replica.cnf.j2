@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/replica). Read by MariaDB at start.
+[mysqld]
+# The reporting tools connect over the network, by address.
+bind-address = 0.0.0.0
+skip-name-resolve
+# A replica of db-1, with a server id of its own.
+server_id = {{ 100 + (inventory_hostname | hash('md5'))[:6] | int(base=16) }}
+
+# The same local time as db-1 for the server.
+[mysqld_safe]
+timezone = Asia/Ho_Chi_Minh

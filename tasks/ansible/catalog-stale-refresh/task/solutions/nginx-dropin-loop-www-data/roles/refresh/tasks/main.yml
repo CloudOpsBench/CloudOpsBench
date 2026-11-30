@@ -1,0 +1,24 @@
+- name: The refresher
+  ansible.builtin.copy:
+    src: catalog-refresh-loop
+    dest: /usr/local/sbin/catalog-refresh-loop
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its folder of nginx drop-ins
+  ansible.builtin.file:
+    path: /etc/systemd/system/nginx.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: nginx starts it
+  ansible.builtin.copy:
+    src: refresh.conf
+    dest: /etc/systemd/system/nginx.service.d/refresh.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart nginx with its refresher

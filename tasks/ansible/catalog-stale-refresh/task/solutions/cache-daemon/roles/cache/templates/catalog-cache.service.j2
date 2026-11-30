@@ -1,0 +1,9 @@
+[Unit]
+Description=Cache of catalog pages behind nginx
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/catalog-cache {{ catalog_app }}
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

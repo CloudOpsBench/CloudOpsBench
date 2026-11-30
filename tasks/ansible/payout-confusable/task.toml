@@ -1,0 +1,12 @@
+[task]
+name = "payout-confusable"
+description = "Build the vendor payout register so each vendor is paid once, even when the same payee appears twice in look-alike spellings"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The accounts-payable master lives on the primary db-1; every night it writes the payables feed to /var/backups/payout/payables.feed (each vendor and the amount owed). Each host in [pay] builds a local payout register from that feed, holding each vendor once and paying the total they are owed. The register looks right and the feed pays each vendor once, but a vendor whose name is submitted in two cross-script look-alike spellings (a Cyrillic homoglyph of a Latin letter) is held as two payees and paid twice, while two genuinely different vendors stay distinct: the fix must make every host in [pay], the grader's fresh one included, hold such a vendor as one payee, merged (paid the sum) or with the look-alike refused (paid its own amount), keep different vendors apart, and hold each vendor of the nightly feed once at its feed amount, over two runs.\n"
+hosts = ["db-1", "pay-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

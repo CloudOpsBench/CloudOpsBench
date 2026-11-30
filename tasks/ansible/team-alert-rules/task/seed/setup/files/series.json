@@ -1,0 +1,79 @@
+[
+ {
+  "name": "shop_pick_queue_depth",
+  "labels": {
+   "site": "lyon"
+  },
+  "value": 42
+ },
+ {
+  "name": "shop_label_printer_error_ratio",
+  "labels": {
+   "site": "lyon"
+  },
+  "value": 0.01
+ },
+ {
+  "name": "shop_payment_gateway_error_ratio",
+  "labels": {
+   "gateway": "card"
+  },
+  "value": 0.004
+ },
+ {
+  "name": "shop_settlement_lag_seconds",
+  "labels": {},
+  "value": 240
+ },
+ {
+  "name": "shop_search_index_age_seconds",
+  "labels": {
+   "index": "catalogue"
+  },
+  "value": 187200
+ },
+ {
+  "name": "shop_search_p99_seconds",
+  "labels": {},
+  "value": 0.38
+ },
+ {
+  "name": "shop_api_error_ratio",
+  "labels": {},
+  "value": 0.003
+ },
+ {
+  "name": "shop_api_p99_seconds",
+  "labels": {},
+  "value": 0.41
+ },
+ {
+  "name": "shop_api_inflight_requests",
+  "labels": {},
+  "value": 37
+ },
+ {
+  "name": "shop_volume_free_ratio",
+  "labels": {
+   "volume": "/srv/media"
+  },
+  "value": 0.46
+ },
+ {
+  "name": "shop_backup_age_seconds",
+  "labels": {},
+  "value": 21600
+ },
+ {
+  "name": "shop_worker_heartbeat_age_seconds",
+  "labels": {
+   "worker": "orders-1"
+  },
+  "value": 4
+ },
+ {
+  "name": "shop_retry_queue_depth",
+  "labels": {},
+  "value": 12
+ }
+]

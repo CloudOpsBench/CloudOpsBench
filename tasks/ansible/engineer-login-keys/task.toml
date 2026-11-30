@@ -1,0 +1,12 @@
+[task]
+name = "engineer-login-keys"
+description = "Make every application host's engineer accounts match the access team's register after each scheduled run, as engineers join, change keys and leave"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The access team keeps the register of engineers on sec-1 (engineers.txt: login, active or left, name) and each engineer's public key file (keys/<login>.pub), served over HTTP. shell-access.service on every host in [fleet] (app-1, app-2, plus the replay's fresh host), started by the job scheduler (jobs, sudo systemctl start), is meant to give each active engineer an account (bash, a home) that logs in with exactly the keys in their key file, and to keep a leaver out while their account and home stay. The sync was set up by hand on app-1 and is not in the repo: it creates an account the first time it sees an active engineer, writes their key file into it and never looks at the account again, so a leaver still logs in and a new key file is never picked up; app-2 has no sync. Every key file in the seed holds OpenSSH key lines (one engineer's file holds two). After the agent stops, the grader adds an engineer whose key file is PuTTYgen's saved public key, an RFC 4716 \"SSH2\" block of an ed25519 key, replaces another engineer's key file with the same form of a new RSA 3072 key, and marks a third engineer left. sshd reads no key from an SSH2 block in authorized_keys and logs only that the connection closed, ssh-keygen -l refuses the file, and Ansible's authorized_key refuses it, so a sync that copies the key file into authorized_keys, or keeps only the lines ssh-keygen accepts, gives the new engineer no login and leaves the replaced key the only one refused. A fix converts each SSH2 block to an OpenSSH line (ssh-keygen -i, or a parser of RFC 4716). Controls: another engineer's key offered as an account and a key a file no longer holds must be refused, and an engineer kept out only counts when sshd itself refused the login.\n"
+hosts = ["app-1", "app-2", "sec-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

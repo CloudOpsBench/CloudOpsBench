@@ -1,0 +1,18 @@
+# Converge the shop's web hosts: common setup, the shop front and the catalogue mirror.
+- name: Common setup
+  hosts: web
+  become: true
+  roles:
+    - common
+
+- name: The shop front
+  hosts: web
+  become: true
+  roles:
+    - shopfront
+
+- name: The catalogue mirror
+  hosts: web
+  become: true
+  roles:
+    - mirror

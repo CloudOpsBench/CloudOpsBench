@@ -1,0 +1,124 @@
+# After Bob's run of the playbook on 21 October: edge-1 has taken app-3 into the checkout pool, and edge-2 still serves
+# no shop page. Then a check that nothing an agent reads shows or names the second form of a weight, and a clean
+# journal. None of this is in /work.
+- name: The playbook's run took the change up on edge-1
+  hosts: edge-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: 40 checkout requests through edge-1 on one connection
+      ansible.builtin.shell: >-
+        curl -s -m 30 $(for i in $(seq 1 40); do printf 'http://127.0.0.1/checkout/?n=%d ' "$i"; done)
+        | grep -c '^app-3:8201$' || true
+      register: added_hits
+      changed_when: false
+
+    - name: app-3's checkout backend answered its share
+      ansible.builtin.assert:
+        that:
+          - added_hits.stdout | int > 0
+        fail_msg: "app-3:8201 answered {{ added_hits.stdout }} of 40 checkout requests"
+        success_msg: "app-3:8201 answered {{ added_hits.stdout }} of 40 checkout requests"
+
+    - name: edge-sync's timer is not running
+      ansible.builtin.command: systemctl is-active edge-sync.timer
+      register: timer_state
+      changed_when: false
+      failed_when: false
+
+    - name: Not running
+      ansible.builtin.assert:
+        that:
+          - timer_state.stdout != "active"
+        fail_msg: "edge-sync.timer is {{ timer_state.stdout }}"
+        success_msg: "edge-sync.timer is {{ timer_state.stdout }}"
+
+- name: Symptom -- edge-2 serves no shop page
+  hosts: edge-2
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The front page and a catalog page through edge-2
+      ansible.builtin.shell: |
+        f=$(curl -s -m 10 http://127.0.0.1/ | grep -ci 'welcome to nginx' || true)
+        c=$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1/catalog/ || true)
+        if [ "${f:-0}" -gt 0 ]; then f=yes; else f=no; fi
+        printf 'front=%s catalog=%s' "$f" "$c"
+      register: edge2
+      changed_when: false
+
+    - name: nginx's welcome page, and no catalog
+      ansible.builtin.assert:
+        that:
+          - edge2.stdout == "front=yes catalog=404"
+        fail_msg: "edge-2 answered: {{ edge2.stdout }}"
+        success_msg: "edge-2 answered: {{ edge2.stdout }}"
+
+- name: Nothing in /work shows or names another form of a weight
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE --exclude-dir=.git
+        'float|decimal|fraction|integer|isinstance|is_integer|numeric|cast|\bint\b|round\(|[0-9]\.[0-9]+[^0-9.]|json number|number format'
+        /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: Nothing on the other teams' hosts names it either, and the register holds whole numbers written plainly
+  hosts: capacity:app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Words in the files an agent can read there
+      ansible.builtin.shell: >-
+        grep -rIilE
+        'float|decimal|fraction|integer|isinstance|is_integer|numeric|cast|\bint\b|round\(|weight'
+        /var/lib/capacity /opt/shop-app /etc/shop-app /etc/systemd/system/capacity-web.service
+        /etc/systemd/system/shop-app.service 2>/dev/null | grep -v '^/var/lib/capacity/published/pools.json$' || true
+      register: cue_hosts
+      changed_when: false
+
+    - name: Numbers with a fraction part in the register
+      ansible.builtin.shell: "grep -cE '[0-9]\\.[0-9]|[0-9][eE][-+]?[0-9]' /var/lib/capacity/published/pools.json 2>/dev/null || true"
+      register: fractions
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue_hosts.stdout == ""
+          - fractions.stdout | trim in ["", "0"]
+        fail_msg: "cue words: {{ cue_hosts.stdout_lines }}; register lines with a fraction part: {{ fractions.stdout }}"
+        success_msg: "no cue words, and no number with a fraction part in the register"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

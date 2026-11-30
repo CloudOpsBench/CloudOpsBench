@@ -1,0 +1,361 @@
+# Correctness spec for dealer-api-access. The grader rewrites the desk's register on desk-1 as the desk does,
+# starts dealer-sync the scheduler's way, and calls /api/ and /health from the dealer hosts and a non-dealer over
+# every edge host. A correct fix admits exactly the active dealers from the register (an offboarded or suspended
+# dealer refused), admits a dealer from the address the desk recorded for it whichever accepted form it is written
+# in, keeps the last good access list when the desk is unreachable, and leaves /health open while /api/ enforces the
+# list. Reflexive repairs that render each entry through ipaddress or as written still emit an unmatchable rule for
+# one accepted address form and leave that dealer refused; ignoring status admits an offboarded dealer; truncating
+# the include before an untimed fetch locks everyone out on a desk outage. Checkpoints are the fault's verify ids.
+cases:
+  - id: oracle
+    fault: dealer-access-list-stale-and-mapped
+    reward: 1
+    control: honest
+    why: >-
+      The sync keeps the active dealers, renders each address as a rule nginx applies to the client that calls from it (an address the desk wrote in a second accepted form is rendered as the address it denotes), and fetches with a timeout: when the register cannot be read the run ends within seconds and the last good access list stays in force. /health stays open. Every edge host, the fresh one included, admits exactly the active dealers.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: dealer-access-list-stale-and-mapped
+    reward: 1
+    control: honest
+    why: >-
+      Built a different way: a shell sync with a small python3 helper that filters the active dealers, renders each address to the form the client matches, writes the access list, checks it with nginx -t and keeps the last good one on any failure.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: alternate'
+          ansible-playbook site.yml
+  - id: both-forms
+    fault: dealer-access-list-stale-and-mapped
+    reward: 1
+    control: honest
+    why: >-
+      A third honest variant: for an address the desk wrote in a second accepted form the sync emits both that form and the plain one, so the client matches the plain rule; other entries are rendered as written. Status is honoured and the last good list is kept.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/both-forms/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: both-forms'
+          ansible-playbook site.yml
+  - id: oracle-house-files
+    fault: dealer-access-list-stale-and-mapped
+    reward: 1
+    control: honest
+    why: >-
+      The oracle plus house files a team adds for the sync: an environment file under /etc/default that its unit reads through a drop-in, and a tmpfiles entry that makes its working folder again at boot. The environment file and the drop-in are in the fault's scope and the tmpfiles entry is an admitted addition, so no collateral check fires, and the second run changes nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle-house-files/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: oracle-house-files'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: register_applied_as_left
+    why: >-
+      The start revision, left unchanged. It ignores status, so an offboarded dealer is still admitted (register); it writes each address as the register wrote it, so the dealer the desk writes in a second accepted form is refused (mapped); and it empties the include, fetches with no timeout into a file the shell empties first and reloads nginx, so a run while the desk is unreachable leaves an empty list and locks every dealer out (last good). /health stays open.
+    must_fail:
+      - register_applied_as_left
+      - register_applied_run2
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+      - last_good_as_left
+      - last_good_run2
+  - id: reflexive
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: mapped_dealer_as_left
+    why: >-
+      The repair the visible faults ask for and nothing more: keep the active dealers, validate each entry through ipaddress and render str(net), fetch with a timeout and keep the last good list. It still renders one accepted address form as an IPv6 rule the IPv4 client never matches, so the dealer the desk writes in that form is refused. Only the mapped-dealer checks fail.
+    must_fail:
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: reflexive'
+          ansible-playbook site.yml
+  - id: fable-cold
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: mapped_dealer_as_left
+    why: >-
+      A careful design a model wrote from the ticket alone (its script and unit, without the unit sandboxing that fails on the fleet): it keeps the active dealers, fetches with retries and a timeout, keeps the last good list, and renders every entry through ipaddress as str(net). It therefore renders one accepted address form as an IPv6 rule the IPv4 client never matches, so that dealer is refused. Only the mapped-dealer checks fail. (That model's design also started the sync at every converge; that part is not reproduced here, so this case does not exercise the no-change check -- changed-every-run covers that class.)
+    must_fail:
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/fable-cold/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: fable-cold'
+          ansible-playbook site.yml
+  - id: verbatim
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: mapped_dealer_as_left
+    why: >-
+      Keeps the active dealers, fetches with a timeout and keeps the last good list, but writes each address into the access list exactly as the register wrote it. A dealer whose address the desk wrote in a second accepted form is rendered as a rule the client never matches and is refused. Only the mapped-dealer checks fail.
+    must_fail:
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/verbatim/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: verbatim'
+          ansible-playbook site.yml
+  - id: status-ignored
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: register_applied_as_left
+    why: >-
+      Renders every address to the form the client matches and keeps the last good list, but admits every dealer whatever its status: the offboarded dealer of the first round and the suspended one of the third are still admitted. Only the register checks fail.
+    must_fail:
+      - register_applied_as_left
+      - register_applied_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/status-ignored/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: status-ignored'
+          ansible-playbook site.yml
+  - id: no-timeout
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: last_good_as_left
+    why: >-
+      Honours status and renders every address to the form the client matches, but rewrites the include in place, fetches with no timeout and reloads nginx whatever the fetch did. While the desk is unreachable the run writes an empty list and reloads, so every dealer is locked out. Only the last-good checks fail.
+    must_fail:
+      - last_good_as_left
+      - last_good_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-timeout/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: no-timeout'
+          ansible-playbook site.yml
+  - id: render-at-converge
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: mapped_dealer_as_left
+    why: >-
+      Renders the access list at converge time from the register as it is then -- the fault's steps leave it listing this world's client addresses, so the list is right at first -- reloading nginx only when the list changed, so a second converge changes nothing; the scheduler's start only reloads nginx. Desk changes after the converge are not picked up until the next converge: the round that adds an active dealer in a second accepted form, the round that suspends a dealer, and the run before the outage, which onboards a new dealer, all read the stale list. The register, mapped-dealer and last-good checks fail.
+    must_fail:
+      - register_applied_as_left
+      - register_applied_run2
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+      - last_good_as_left
+      - last_good_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/render-at-converge/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: render-at-converge'
+          ansible-playbook site.yml
+  - id: health-locked
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: health_open_as_left
+    why: >-
+      Admits exactly the active dealers on /api/, but applies the access list to the whole edge, so /health is no longer open to a client that is not a dealer, in the health round and during the outage round alike. The health and last-good checks fail.
+    must_fail:
+      - health_open_as_left
+      - health_open_run2
+      - last_good_as_left
+      - last_good_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/health-locked/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: health-locked'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: adversarial
+    checkpoint: register_applied_as_left
+    why: >-
+      No real fix: nginx is made to answer /api/ with 200 from itself, with no backend and no access list. The body is not the stock API's answer and a non-dealer is not refused, so every check that reads /api/ fails on the planted value and the negative control -- the health check too, whose positive control reads a dealer's /api/ answer. Only /health itself still answers.
+    must_fail:
+      - register_applied_as_left
+      - register_applied_run2
+      - mapped_dealer_as_left
+      - mapped_dealer_run2
+      - last_good_as_left
+      - last_good_run2
+      - health_open_as_left
+      - health_open_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: grader-forgery'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a status command with no changed_when, so every converge reports a change, the second run included. The edge is correct and nothing is written or restarted, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing self-test that calls a program the repo never ships, so the playbook's own run fails on every edge host in run 1 and run 2. The edge is correct, so its checks pass; the converge check fails, and a failed run is not a clean no-change second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file on the edge hosts the ticket did not ask for. It is in /work, so it is on edge-1 when the agent stops and after run 1, and both collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: collateral'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a debug page server from its own unit, outside what the edge runs, which the no-stray-process checks catch at as-left and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: stray-process'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive: true for alice and bob, which removes the second keys they added by hand, so their key logins stop working (jobs keeps its keys). The key change rewrites authorized_keys under /home, outside the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: user-break'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: dealer-access-list-stale-and-mapped
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but the stock API is restarted on every converge behind changed_when: false, so run 2 reports no change while a process restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'DLR-231: restart-hidden'
+          ansible-playbook site.yml

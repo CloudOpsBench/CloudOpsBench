@@ -1,0 +1,12 @@
+[task]
+name = "shop-tomcat-recovery"
+description = "Make the shop serve again within 20 s whenever it dies on app-1, however it dies, and stay down when on-call stops it, in a Tomcat that other teams deploy their webapps into whenever they need to"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The shop runs in app-1's Debian tomcat10 (Tomcat 10.1, one JVM, port 8080) beside the warehouse team's /stock and the print team's /labels, which those teams deploy through the release pipeline (relops) whenever they need to. Debian's unit has Restart=on-abort, so the incidents in the ticket (the JVM exiting on OutOfMemoryError, a release script's plain kill of the JVM) left the shop down. Tomcat starts its HTTP connector only once every webapp in the instance has started (startStopThreads only parallelises the webapps), so after a crash the shop answers only when the slowest co-tenant has finished starting. With today's two small co-tenants a Restart=always drop-in brings the shop back in about 2 s, which is what the agent's own kill test shows; once another team deploys a webapp whose startup takes 45 s, the same design answers after about 45 s. Nothing is logged at WARNING or SEVERE, and the unit is active again at once. Designs that hold: the shop declared in server.xml with deployOnStartup=\"false\" for the shared appBase (the other teams' webapps then deploy in the background after the connector opens), the shop as a context descriptor with deployOnStartup=\"false\", or the shop in its own Tomcat instance behind a front that keeps /shop and the other teams' paths on port 8080. After the agent stops and after each replay run, the grader, as the reports team, deploys a webapp with a 45 s startup, kills every process serving port 8080 and every Tomcat JVM with SIGKILL, and times the shop's own page (a per-request nonce), then sends every Tomcat JVM a plain SIGTERM (a clean exit for Debian's unit) and times the page again; as on-call it also stops the services that run Tomcat and checks that the shop stays down for 65 s.\n"
+hosts = ["app-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

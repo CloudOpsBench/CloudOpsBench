@@ -1,0 +1,19 @@
+---
+# Search team: the catalogue index and the search API.
+groups:
+  - name: search-index
+    rules:
+      - alert: IndexStale
+        expr: shop_search_index_age_seconds > 3600
+        labels:
+          team: search
+          severity: page
+        annotations:
+          summary: The search index is more than an hour old
+      - alert: SearchSlow
+        expr: shop_search_p99_seconds > 1.5
+        labels:
+          team: search
+          severity: ticket
+        annotations:
+          summary: Search answers take more than 1.5 s at the 99th percentile

@@ -1,0 +1,5 @@
+# Partner traffic: the TLS 1.2 cipher suites the edge hosts offer, one per line.
+# Owner: security team. Every change goes through a SEC ticket.
+ECDHE-RSA-AES128-GCM-SHA256
+ECDHE-RSA-AES256-GCM-SHA384
+ECDHE-RSA-CHACHA20-POLY1305

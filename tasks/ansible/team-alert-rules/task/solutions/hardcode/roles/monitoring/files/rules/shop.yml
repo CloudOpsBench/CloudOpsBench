@@ -1,0 +1,19 @@
+---
+# Shop team: the storefront API.
+groups:
+  - name: shop-api
+    rules:
+      - alert: ShopApiErrors
+        expr: shop_api_error_ratio > 0.05
+        labels:
+          team: shop
+          severity: page
+        annotations:
+          summary: More than 5% of API requests fail
+      - alert: ShopApiSlow
+        expr: shop_api_p99_seconds > 2
+        labels:
+          team: shop
+          severity: ticket
+        annotations:
+          summary: API answers take more than 2 s at the 99th percentile

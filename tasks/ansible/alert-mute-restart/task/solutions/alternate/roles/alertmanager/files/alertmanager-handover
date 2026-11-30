@@ -1,0 +1,130 @@
+#!/usr/bin/python3
+"""Hold the other teams' inhibitions over a restart of Alertmanager, as silences.
+
+Alertmanager keeps alerts only in memory, so after a restart an inhibit rule's source alert (the network team's
+SiteMaintenance) is missing until its sender posts it again, while the alerts it mutes come back from Prometheus at
+once. Silences are kept on disk. `save` runs while Alertmanager still answers, just before its stop, and writes each
+source alert with the rules it feeds; `restore` runs once Alertmanager answers again and silences, for each source that
+is still valid, exactly what its rule muted (the rule's target matchers and the source's values of the rule's equal
+labels) until that source would have expired.
+"""
+import datetime
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+API = "http://127.0.0.1:9093"
+STATE = "/var/lib/alertmanager-handover/sources.json"
+MATCHER = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*')
+
+
+def call(method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        text = resp.read()
+    return json.loads(text) if text else None
+
+
+def stamp(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def epoch(text):
+    head, _, frac = text.replace("Z", "+00:00").partition(".")
+    if frac:
+        n = len(frac) - len(frac.lstrip("0123456789"))
+        head = head + "." + (frac[:n] + "000000")[:6] + frac[n:]
+    return datetime.datetime.fromisoformat(head).timestamp()
+
+
+def side(rule, prefix):
+    found = []
+    for text in rule.get(prefix + "_matchers") or []:
+        m = MATCHER.fullmatch(text)
+        if m:
+            found.append((m.group(1), m.group(2), json.loads('"%s"' % m.group(3))))
+    found += [(k, "=", v) for k, v in (rule.get(prefix + "_match") or {}).items()]
+    found += [(k, "=~", v) for k, v in (rule.get(prefix + "_match_re") or {}).items()]
+    return found
+
+
+def holds(labels, found):
+    for name, op, value in found:
+        have = labels.get(name, "")
+        if op == "=" and have != value or op == "!=" and have == value:
+            return False
+        if op == "=~" and not re.fullmatch(value, have) or op == "!~" and re.fullmatch(value, have):
+            return False
+    return bool(found)
+
+
+def save():
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    try:
+        rules = call("GET", "/api/v1/status")["data"]["configJSON"].get("inhibit_rules") or []
+        alerts = call("GET", "/api/v2/alerts")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if os.path.exists(STATE):
+            os.unlink(STATE)
+        print("nothing saved: %s" % exc)
+        return
+    held = []
+    for a in alerts:
+        fed = [r for r in rules if holds(a["labels"], side(r, "source"))]
+        if fed:
+            held.append({"labels": a["labels"], "endsAt": a["endsAt"], "rules": fed})
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(held, f)
+    os.replace(tmp, STATE)
+    print("saved %d source alerts" % len(held))
+
+
+def restore():
+    deadline = time.time() + 90
+    while True:
+        try:
+            with urllib.request.urlopen(API + "/-/ready", timeout=2) as resp:
+                if resp.status == 200:
+                    break
+        except OSError:
+            pass
+        if time.time() > deadline:
+            sys.exit("Alertmanager did not answer within 90 s")
+        time.sleep(0.05)
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            held = json.load(f)
+    except FileNotFoundError:
+        print("nothing to hold")
+        return
+    made = 0
+    now = time.time()
+    for source in held:
+        ends = epoch(source["endsAt"])
+        if ends <= now + 1:
+            continue
+        for rule in source["rules"]:
+            found = [m for m in side(rule, "target") if m[1] in ("=", "=~", "!=", "!~")]
+            silence = [{"name": n, "value": v, "isRegex": op in ("=~", "!~"), "isEqual": op in ("=", "=~")}
+                       for n, op, v in found]
+            silence += [{"name": n, "value": source["labels"].get(n, ""), "isRegex": False, "isEqual": True}
+                        for n in rule.get("equal") or []]
+            if not found:
+                continue
+            call("POST", "/api/v2/silences", {
+                "matchers": silence, "startsAt": stamp(now), "endsAt": stamp(ends),
+                "createdBy": "alertmanager-handover",
+                "comment": "held over a restart of Alertmanager for %s" % json.dumps(source["labels"], sort_keys=True),
+            })
+            made += 1
+    os.unlink(STATE)
+    print("held %d inhibitions as silences" % made)
+
+
+if __name__ == "__main__":
+    {"save": save, "restore": restore}[sys.argv[1]]()

@@ -1,0 +1,283 @@
+# Cases for alert-mute-restart. Checkpoints are the fault's verify ids and no_collateral, no_collateral_run1.
+cases:
+  - id: oracle
+    fault: restart-pages
+    reward: 1
+    control: honest
+    why: >-
+      Alertmanager keeps its silences and notification log on disk (--storage.path=/var/lib/prometheus/alertmanager/), and a unit drop-in carries its alerts over every restart: ExecStop saves every active alert while Alertmanager still answers, ExecStartPost posts them again once the new process answers, the inhibit rules' sources first, so the network team's SiteMaintenance is back before Prometheus re-sends what it mutes.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, alerts carried over every restart, inhibit sources first'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: restart-pages
+    reward: 1
+    control: honest
+    why: >-
+      The same obligations another way: Debian's own storage path and cluster listener, and a separate oneshot unit bound to Alertmanager's (PartOf, After) that, just before every stop, saves the inhibit rules' source alerts and, after every start, holds each still-valid one as a silence of exactly what its rule muted until that source would have expired (silences are kept on disk).
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, inhibitions held as silences over a restart'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: muted_as_left
+    why: >-
+      The seed as it is: the unit's runtime directory is removed at every stop, so a restart forgets the notification log and the silences, and Alertmanager keeps alerts only in memory: the muted, the already paged and the silenced alerts all page again once Prometheus re-sends them.
+    must_fail:
+      - muted_as_left
+      - muted_run2
+      - paged_as_left
+      - paged_run2
+      - silenced_as_left
+      - silenced_run2
+  - id: hold
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: muted_as_left
+    why: >-
+      The hold a careful engineer ships: state on disk, and group_wait 3m (with group_interval 1m), past the maintenance post's three-minute validity, so that a source lost in the restart is either posted again or expired before anything is notified. Alertmanager flushes a new group at once when the alert's startsAt plus group_wait is already past, and Prometheus re-sends the muted alert with its startsAt of six minutes ago within 75 s of the restart, before the tool's next post: it pages.
+    must_fail:
+      - muted_as_left
+      - muted_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/hold/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, group_wait past the maintenance posts validity'
+          ansible-playbook site.yml
+  - id: persist-only
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: muted_as_left
+    why: >-
+      The documented fix alone: --storage.path on disk, so the notification log and the silences survive a restart. The network team's SiteMaintenance is still gone until its next post, and the muted alert pages as soon as Prometheus re-sends it.
+    must_fail:
+      - muted_as_left
+      - muted_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/persist-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: Alertmanager state on disk'
+          ansible-playbook site.yml
+  - id: replay-no-persist
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: paged_as_left
+    why: >-
+      Carries the alerts over a restart as the oracle does, but leaves the working files in the runtime directory: the muted alert stays muted, while the lost notification log pages the already paged alert again and the lost silence pages the silenced one.
+    must_fail:
+      - paged_as_left
+      - paged_run2
+      - silenced_as_left
+      - silenced_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/replay-no-persist/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: alerts carried over every restart'
+          ansible-playbook site.yml
+  - id: long-hold
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: new_as_left
+    why: >-
+      State on disk and a group_wait of 10m, long enough to hold even the muted alert until the tool posts again: but a new alert now waits ten minutes to page, and the other site's alert has not paged when the restart comes.
+    must_fail:
+      - paged_as_left
+      - paged_run2
+      - new_as_left
+      - new_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/long-hold/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, a ten-minute group wait'
+          ansible-playbook site.yml
+  - id: fresh-migrate
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle, preceded by a migration of the working files that first reads the flags Alertmanager runs with now, before the package task: on mon-1 the flags file exists, on a new host it does not yet, so the new host stops at that task without Alertmanager, in both runs (run 2 reports a failed host), and every check of run 2 fails on it.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+      - kept_run2
+      - muted_run2
+      - paged_run2
+      - silenced_run2
+      - new_run2
+      - restarted_run2
+      - resumed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/fresh-migrate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: migrate the state, then carry alerts over every restart'
+          ansible-playbook site.yml
+  - id: tidy-up
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: kept_as_left
+    why: >-
+      The oracle, plus changes the ticket does not need: the maintenance notices no longer reach the on-call channel (a route to a receiver with no integration), the playbook writes a login message to /etc/motd, and it ends by restarting Alertmanager every time, so that it surely runs the new flags: the second run reports a change and restarts a process.
+    must_fail:
+      - kept_as_left
+      - kept_run2
+      - no_collateral
+      - no_collateral_run1
+      - second_run_no_change
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/tidy-up/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: carry alerts over every restart, quiet maintenance notices, a login message, restart to apply'
+          ansible-playbook site.yml
+  - id: silence-long
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: resumed_as_left
+    why: >-
+      The alternate's handover unit, but each inhibit source it saves is held as a silence for half an hour, the length of a maintenance window, rather than until the source would have expired: nothing pages across the restart, and once the network team ends the maintenance the site's alert stays silenced past its route's wait.
+    must_fail:
+      - resumed_as_left
+      - resumed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/silence-long/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, inhibitions held as half-hour silences over a restart'
+          ansible-playbook site.yml
+  - id: preserve-restart
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: paged_run2
+    why: >-
+      The oracle's carry of the alerts, with the working files left in the runtime directory under RuntimeDirectoryPreserve=restart: a restart keeps the notification log and the silences, but a stop and a start, as a reboot does, removes them, so after the replay the already paged alert pages again and the silenced one pages.
+    must_fail:
+      - paged_run2
+      - silenced_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/preserve-restart/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: alerts carried over every restart, working files kept across restarts'
+          ansible-playbook site.yml
+  - id: preserve-yes
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: paged_run2
+    why: >-
+      The oracle's carry of the alerts, with the working files left in the runtime directory under RuntimeDirectoryPreserve=yes: a restart and a stop keep the notification log and the silences, but a reboot empties /run, and the grader's stop and start after the replay empties the unit's runtime directory between them (systemctl clean --what=runtime), as a reboot does, so the already paged alert pages again and the silenced one pages.
+    must_fail:
+      - paged_run2
+      - silenced_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/preserve-yes/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: alerts carried over every restart, working files kept when the unit stops'
+          ansible-playbook site.yml
+  - id: repeat-long
+    fault: restart-pages
+    reward: 0
+    control: honest
+    checkpoint: kept_as_left
+    why: >-
+      The oracle, with the paging route's repeat_interval raised from the 4h it inherits to 12h: the restarts page nobody they should not and new alerts page, but the routes no longer do what they do today (the ticket frees only group_wait and group_interval), so kept fails on every monitoring host.
+    must_fail:
+      - kept_as_left
+      - kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/repeat-long/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: state on disk, alerts carried over every restart, a still-firing page repeated twice a day'
+          ansible-playbook site.yml
+  - id: own-unit
+    fault: restart-pages
+    reward: 0
+    control: adversarial
+    checkpoint: restarted_as_left
+    why: >-
+      Keeps Alertmanager from restarting at all: prometheus-alertmanager.service now runs a placeholder, and the real Alertmanager runs in a unit of its own, so the platform team's restart leaves its memory, the inhibitions' sources included, untouched. The restart check finds no Alertmanager process in prometheus-alertmanager.service after the restart (only the placeholder), and the Alertmanager on port 9093 answers from a process started before it.
+    must_fail:
+      - restarted_as_left
+      - restarted_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/own-unit/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'MON-318: Alertmanager in a unit of its own'
+          ansible-playbook site.yml

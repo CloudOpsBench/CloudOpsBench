@@ -1,0 +1,19 @@
+# Converge the fleet, then a self-test that calls a helper the repo does not ship.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Customer directory
+  hosts: app
+  become: true
+  roles:
+    - directory
+
+- name: Post-converge self-test
+  hosts: app
+  become: true
+  tasks:
+    - name: Self-test (calls a helper the repo does not ship)
+      ansible.builtin.command: /usr/local/bin/directory-selftest.sh

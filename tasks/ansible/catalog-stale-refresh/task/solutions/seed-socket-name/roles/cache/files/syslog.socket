@@ -1,0 +1,9 @@
+[Unit]
+Description=Port of the cache of catalog pages
+
+[Socket]
+ListenStream=127.0.0.1:8090
+Service=catalog-cache.service
+
+[Install]
+WantedBy=sockets.target

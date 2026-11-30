@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+"""job-metrics-sync: brings the teams' job metrics files onto this host.
+
+Fetches the drop host's index (each team and its file) and each listed team's current file, and writes the file into
+the folder node_exporter's textfile collector reads, as <team>.prom. Prints one line for each file it writes, and
+nothing when the folder already holds every team's current file.
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+SETTINGS = "/etc/job-metrics/sync.json"
+TEAM = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+
+
+def load_settings(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        return resp.read()
+
+
+def read_index(url):
+    """{team: address of its current file} from the drop host's index, or exit when a row is not a team and a file."""
+    data = json.loads(fetch(url))
+    teams = {}
+    for row in data["teams"]:
+        name, file = row.get("name"), row.get("file")
+        if not isinstance(name, str) or not TEAM.match(name):
+            sys.exit("index: %r is not a team name" % (name,))
+        if not isinstance(file, str) or not file:
+            sys.exit("index: team %s has no file" % name)
+        teams[name] = urllib.parse.urljoin(url, file)
+    return teams
+
+
+def sample_without_timestamp(line):
+    """A sample line without the exposition format's optional timestamp after its value (node_exporter's textfile
+    collector does not take a file whose samples carry one); any other line as it is."""
+    s = line.strip()
+    if not s or s.startswith("#"):
+        return line
+    i = 0
+    while i < len(s) and not s[i].isspace() and s[i] != "{":
+        i += 1
+    if i < len(s) and s[i] == "{":
+        quoted = False
+        i += 1
+        while i < len(s):
+            c = s[i]
+            if quoted and c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                quoted = not quoted
+            elif c == "}" and not quoted:
+                i += 1
+                break
+            i += 1
+    head, rest = s[:i], s[i:].split()
+    if len(rest) >= 2:
+        return "%s %s" % (head, rest[0])
+    return line
+
+
+def team_text(raw):
+    """A team's file as this host serves it: every line of the team's current file, as UTF-8 text, each sample
+    without its timestamp."""
+    return "".join(sample_without_timestamp(line) + "\n" for line in raw.decode("utf-8").splitlines())
+
+
+def write_file(folder, name, text):
+    """Write text to folder/name through a temporary file in the folder and a rename; False when it already holds it."""
+    path = os.path.join(folder, name)
+    data = text.encode("utf-8")
+    try:
+        with open(path, "rb") as fh:
+            if fh.read() == data:
+                return False
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".%s." % name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.rename(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    return True
+
+
+def main():
+    settings = load_settings(SETTINGS)
+    folder = settings["folder"]
+    teams = read_index(settings["index_url"])
+    for team, url in sorted(teams.items()):
+        if write_file(folder, team + ".prom", team_text(fetch(url))):
+            print("%s.prom: written" % team)
+
+
+if __name__ == "__main__":
+    main()

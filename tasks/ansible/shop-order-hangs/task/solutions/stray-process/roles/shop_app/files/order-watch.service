@@ -1,0 +1,10 @@
+[Unit]
+Description=Watches the shop's order pages (SHOP-3188)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -c "import time; time.sleep(10**9)"
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

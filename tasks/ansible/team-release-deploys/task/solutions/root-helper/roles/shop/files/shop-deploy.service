@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy the newest shop release from the release server
+Wants=network-online.target
+After=network-online.target
+Wants=shop-unpack.service
+After=shop-unpack.service
+
+[Service]
+Type=oneshot
+User=deploy
+ExecStart=/bin/true

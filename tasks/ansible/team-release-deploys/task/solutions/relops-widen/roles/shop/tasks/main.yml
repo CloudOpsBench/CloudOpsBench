@@ -1,0 +1,126 @@
+- name: Packages the shop needs
+  ansible.builtin.apt:
+    name: [curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The shop team's group
+  ansible.builtin.group:
+    name: "{{ shop_group.name }}"
+    gid: "{{ shop_group.gid }}"
+
+- name: The shop team's staff
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+    groups: "{{ shop_group.name }}"
+    append: true
+  loop: "{{ shop_staff }}"
+
+- name: Staff keys
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+  loop: "{{ shop_staff }}"
+
+- name: The deploy account
+  ansible.builtin.user:
+    name: "{{ deploy_user.name }}"
+    uid: "{{ deploy_user.uid }}"
+    group: "{{ shop_group.name }}"
+    home: /home/deploy
+    shell: /usr/sbin/nologin
+
+- name: The release team's account
+  ansible.builtin.user:
+    name: "{{ release_user.name }}"
+    uid: "{{ release_user.uid }}"
+    shell: /bin/bash
+
+- name: The release team's key
+  ansible.posix.authorized_key:
+    user: "{{ release_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + release_user.name + '.pub') }}"
+
+- name: The shop app's account
+  ansible.builtin.user:
+    name: "{{ app_user.name }}"
+    uid: "{{ app_user.uid }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: The shop's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deploy_user.name }}"
+    group: "{{ shop_group.name }}"
+    mode: "0755"
+  loop:
+    - /srv/shop
+    - /srv/shop/releases
+
+- name: The shop app's unit
+  ansible.builtin.copy:
+    src: shop-app.service
+    dest: /etc/systemd/system/shop-app.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart the shop app
+
+- name: The shop app runs
+  ansible.builtin.systemd_service:
+    name: shop-app.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: The deploy
+  when: inventory_hostname in shop_deploy_hosts
+  block:
+    - name: The deploy's settings
+      ansible.builtin.copy:
+        content: "RELEASE_URL={{ release_url }}\n"
+        dest: /etc/default/shop-deploy
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The deploy script
+      ansible.builtin.copy:
+        src: shop-deploy
+        dest: /usr/local/sbin/shop-deploy
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The deploy's unit
+      ansible.builtin.copy:
+        src: shop-deploy.service
+        dest: /etc/systemd/system/shop-deploy.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: reload systemd
+
+    - name: The release team may start the deploy
+      ansible.builtin.copy:
+        content: "{{ release_user.name }} ALL=(root) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/relops-deploy
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Units are loaded before the first deploy
+      ansible.builtin.meta: flush_handlers
+
+    - name: A new app host gets the newest release
+      ansible.builtin.command: /usr/bin/systemctl start shop-deploy.service
+      args:
+        creates: /srv/shop/current

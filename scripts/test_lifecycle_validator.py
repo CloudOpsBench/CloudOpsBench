@@ -31,6 +31,38 @@ class LifecycleValidationTests(unittest.TestCase):
             with patch.object(validate, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
                 return validate.main()
 
+    def validate_fleet_task(self, *, runtime='runtime = "fleet"', skip=()):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            task = root / "tasks/ansible/demo"
+            files = {
+                "task.toml": '[task]\nname = "demo"\n[metadata]\n' + runtime + "\n",
+                "task/scenario.yaml": "name: demo\nsubstrate: fleet\n",
+                "task/prompt.txt": "Fix the fleet.",
+                "task/seed/setup.sh": "true\n",
+                "task/seed/work.bundle": "",
+                "task/solutions/cases.yaml": "cases: []\n",
+                "task/solutions/oracle/site.yml": "[]\n",
+            }
+            for name, content in files.items():
+                if name in skip:
+                    continue
+                path = task / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            with patch.object(validate, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                return validate.main()
+
+    def test_fleet_task_needs_no_lifecycle_files(self):
+        self.assertEqual(self.validate_fleet_task(), 0)
+
+    def test_fleet_task_without_runtime_marker_rejected(self):
+        self.assertEqual(self.validate_fleet_task(runtime=""), 1)
+
+    def test_fleet_task_without_ticket_cases_or_oracle_rejected(self):
+        for name in ("task/prompt.txt", "task/solutions/cases.yaml", "task/solutions/oracle/site.yml"):
+            self.assertEqual(self.validate_fleet_task(skip=(name,)), 1, name)
+
     def test_canonical_export_needs_no_test_rewrite_or_metadata_id(self):
         self.assertEqual(self.validate_task(), 0)
 

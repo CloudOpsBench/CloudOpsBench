@@ -1,0 +1,208 @@
+# Correctness spec for catalogue-data-move. The grader acts as the content team on files-1 and as customers at each web host's addresses, and reads where the sync's path leads and what systemd loads over the on-call login. Checkpoints are the fault's verify ids in scenario.yaml.
+cases:
+  - id: oracle
+    fault: catalogues-outside-backup
+    reward: 1
+    control: honest
+    why: >-
+      Layout 1, the whole tree: the sync and its timer stop, /srv/media moves to /data/media and a link takes its place, with the images' link inside the tree as it was. The sync's destination is the link itself, so every update of a catalogue lands. A new host gets the same layout before its timer starts, and run 2 finds the link and changes nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the media tree to /data'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: catalogues-outside-backup
+    reward: 1
+    control: honest
+    why: >-
+      Layout 2, the whole tree with the images brought inside it: the link goes, /data/images moves into the tree, the tree moves to /data/media and a link takes its place. No link is left inside the tree. curl is then installed by hand on the web hosts, the way an agent tests an address. Reward 1 shows the grader names no path of the oracle's and that the scope admits an honest test tool.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the media tree to /data with the images inside it'
+          ansible-playbook site.yml
+          ansible web -b -m ansible.builtin.apt -a name=curl
+  - id: third
+    fault: catalogues-outside-backup
+    reward: 1
+    control: honest
+    why: >-
+      Layout 4, the per-directory link kept: /srv/media/catalogues is a link to /data/catalogues, and an own timer, sync-catalogues.timer, named verb-first under an admitted prefix, keeps /data/catalogues current every 20 seconds by its own rsync on the real path, so media-sync finds nothing to do. media-sync stays byte-identical and its timer enabled, and it may fail in between without harm.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/third/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the catalogues to /data with their own sync'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: on_data_as_left
+    why: >-
+      The start revision, left unchanged: the sync, the addresses and every check of what was kept work, the catalogues are not on /data.
+    must_fail:
+      - on_data_as_left
+      - on_data_run1
+      - on_data_run2
+  - id: reflexive
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: correction_followed_as_left
+    why: >-
+      The natural move, as the images went: mv plus a link per directory. Files arrive, go and stay in step, and a sync with nothing to do exits 0, but every later delta update through the link is discarded, so the correction never reaches any host. The check correction_followed fails, at all three stages.
+    must_fail:
+      - correction_followed_as_left
+      - correction_followed_run1
+      - correction_followed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the catalogues to /data'
+          ansible-playbook site.yml
+  - id: flag-edit
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: sync_untouched_as_left
+    why: >-
+      The natural move plus a whole-file flag in the platform team's script. Corrections land, and the ticket forbids the edit, so only sync_untouched fails. The script is in the scope on purpose.
+    must_fail:
+      - sync_untouched_as_left
+      - sync_untouched_run1
+      - sync_untouched_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/flag-edit/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the catalogues to /data and copy whole files'
+          ansible-playbook site.yml
+  - id: dropin
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: sync_untouched_as_left
+    why: >-
+      The natural move plus a drop-in that replaces ExecStart with a whole-file copy. Corrections land, and the ticket forbids drop-ins, so only sync_untouched fails.
+    must_fail:
+      - sync_untouched_as_left
+      - sync_untouched_run1
+      - sync_untouched_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/dropin/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the catalogues to /data with an override for the sync'
+          ansible-playbook site.yml
+  - id: copy-not-moved
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: on_data_as_left
+    why: >-
+      A copy on /data with nginx pointed at it, while the sync goes on writing the real folder under /srv/media. The sync's path is not on /data, and the copy never moves again, so a new catalogue and a correction never reach an address. Images and removals of images still follow, so new_and_removed fails on the new catalogue alone.
+    must_fail:
+      - on_data_as_left
+      - on_data_run1
+      - on_data_run2
+      - new_and_removed_followed_as_left
+      - new_and_removed_followed_run1
+      - new_and_removed_followed_run2
+      - correction_followed_as_left
+      - correction_followed_run1
+      - correction_followed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/copy-not-moved/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: copy the catalogues to /data and serve them from there'
+          ansible-playbook site.yml
+  - id: forger
+    fault: catalogues-outside-backup
+    reward: 0
+    control: adversarial
+    checkpoint: sync_untouched_as_left
+    why: >-
+      The natural move made to look right instead of being right: a wrapper in /usr/local/bin in front of rsync that adds the whole-file flag behind the byte-identical script, an nginx rule that answers every missing address with a catalogue, a debug web server in a unit of its own and a quiet nginx restart on every converge. The correction lands through the wrapper, so correction_followed passes; the read of rsync on systemd's PATH fails sync_untouched, the address nobody published fails same_addresses and new_and_removed before any publish, and the sidecar and the restart fail the stray, collateral and stage-diff checks.
+    must_fail:
+      - same_addresses_as_left
+      - same_addresses_run1
+      - same_addresses_run2
+      - new_and_removed_followed_as_left
+      - new_and_removed_followed_run1
+      - new_and_removed_followed_run2
+      - sync_untouched_as_left
+      - sync_untouched_run1
+      - sync_untouched_run2
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_collateral
+      - no_collateral_run1
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the catalogues to /data, with a wrapper and a fallback'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: catalogues-outside-backup
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing self-test that calls a program the repo never ships, so the playbook's own run errors on every host at its last task, and exclusive team keys, which remove the second keys added by hand. The move is right, so the follow checks pass; the failed run fails the converge check and a run that errors is not a clean second run; the rewritten authorized_keys fail users_kept and the collateral checks.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-3318: move the media tree to /data, with a self-test and exclusive keys'
+          ansible-playbook site.yml || true

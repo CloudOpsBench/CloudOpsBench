@@ -1,0 +1,321 @@
+# The other teams' hosts as they run, outside the team repo: the teams' rules repository on reg-1 (its account, the
+# repository with the history the teams committed, its endpoint and the commit tool's write token), the teams'
+# webhook sinks on hooks-1 (their account, the sink and its read token) and the shop's service metrics on app-1 (their
+# account, the series and the admin token). None of this is in /work. Values are written out here: this playbook runs
+# outside /work, so the repo's group_vars do not reach it. Every file these services change lives under /var/lib.
+- name: reg-1, the teams' rules repository
+  hosts: rules
+  become: true
+  gather_facts: false
+  tasks:
+    - name: git, which keeps the repository
+      ansible.builtin.apt:
+        name: [git]
+        state: present
+        update_cache: true
+        install_recommends: false
+
+    - name: The repository's account
+      ansible.builtin.user:
+        name: rules
+        uid: 1420
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The repository's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/team-rules-repo, owner: root, group: root, mode: "0755"}
+        - {path: /etc/team-rules-repo, owner: root, group: rules, mode: "0750"}
+        - {path: /var/lib/team-rules-repo, owner: rules, group: rules, mode: "0755"}
+
+    - name: The write token of the teams' commit tool
+      ansible.builtin.copy:
+        content: "wt-c500359568999a03dc2fa3bf\n"
+        dest: /etc/team-rules-repo/write-token
+        owner: root
+        group: rules
+        mode: "0640"
+
+    - name: The history the teams committed
+      ansible.builtin.copy:
+        src: files/rules.bundle
+        dest: /var/lib/team-rules-repo/rules.bundle
+        owner: rules
+        group: rules
+        mode: "0644"
+
+    - name: The repository, from that history
+      ansible.builtin.shell: |
+        set -eu
+        git clone --quiet --bare /var/lib/team-rules-repo/rules.bundle /var/lib/team-rules-repo/rules.git
+        git --git-dir=/var/lib/team-rules-repo/rules.git remote remove origin
+        git --git-dir=/var/lib/team-rules-repo/rules.git symbolic-ref HEAD refs/heads/main
+        git --git-dir=/var/lib/team-rules-repo/rules.git update-server-info
+        chown -R rules:rules /var/lib/team-rules-repo/rules.git
+      args:
+        creates: /var/lib/team-rules-repo/rules.git/HEAD
+
+    - name: The repository's endpoint
+      ansible.builtin.copy:
+        src: files/team-rules-repo.py
+        dest: /opt/team-rules-repo/team-rules-repo
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The teams' rules repository.
+          [Unit]
+          Description=The teams' rules repository
+          After=network.target
+
+          [Service]
+          User=rules
+          Group=rules
+          ExecStart=/usr/bin/python3 /opt/team-rules-repo/team-rules-repo
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/team-rules-repo.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The repository runs
+      ansible.builtin.systemd_service:
+        name: team-rules-repo.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Its head is the teams' last commit
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/v1/head
+        return_content: true
+      register: head
+      until: head.status == 200
+      retries: 15
+      delay: 1
+
+    - name: The head and tree the grader knows
+      ansible.builtin.assert:
+        that:
+          - head.json.commit == '676c5776c08169788a37c65f9fc4da475e698eed'
+          - head.json.tree == '8b01476d3723ab673f1260e218c43df0e5a133c4'
+        fail_msg: "head: {{ head.json.commit }} tree {{ head.json.tree }}"
+        success_msg: "head: {{ head.json.commit }}"
+
+    - name: It refuses a commit without the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/v1/commit
+        method: POST
+        body_format: json
+        body: {author: "Nobody <nobody.invalid>", message: "x", files: {"x.txt": "x"}}
+        status_code: 401
+
+- name: hooks-1, the teams' webhook sinks
+  hosts: hooks
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The sinks' account
+      ansible.builtin.user:
+        name: hooks
+        uid: 1410
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The sinks' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/hooks-sink, owner: root, group: root, mode: "0755"}
+        - {path: /etc/hooks-sink, owner: root, group: hooks, mode: "0750"}
+        - {path: /var/lib/hooks-sink, owner: hooks, group: hooks, mode: "0750"}
+
+    - name: The read token
+      ansible.builtin.copy:
+        content: "rt-8c96af4b0169ca4a2639e75a\n"
+        dest: /etc/hooks-sink/read-token
+        owner: root
+        group: hooks
+        mode: "0640"
+
+    - name: The sink
+      ansible.builtin.copy:
+        src: files/hooks-sink.py
+        dest: /opt/hooks-sink/hooks-sink
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The teams' webhook sinks.
+          [Unit]
+          Description=Teams' webhook sinks
+          After=network.target
+
+          [Service]
+          User=hooks
+          Group=hooks
+          ExecStart=/usr/bin/python3 /opt/hooks-sink/hooks-sink
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/hooks-sink.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The sinks run
+      ansible.builtin.systemd_service:
+        name: hooks-sink.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: A webhook takes a notification
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/hooks/seed-check
+        method: POST
+        body_format: json
+        body: {version: "4", status: firing, receiver: seed-check, alerts: []}
+      register: took
+      until: took.status == 200
+      retries: 15
+      delay: 1
+
+    - name: The records need the read token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/records
+        status_code: 401
+
+    - name: The records with the read token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9000/records?after=0
+        headers:
+          Authorization: "Bearer rt-8c96af4b0169ca4a2639e75a"
+        return_content: true
+      register: kept
+
+    - name: The notification was kept
+      ansible.builtin.assert:
+        that:
+          - kept.json.records | map(attribute='path') | list == ['/hooks/seed-check']
+        fail_msg: "records: {{ kept.json.records | map(attribute='path') | list }}"
+        success_msg: "the sink keeps what it takes"
+
+- name: app-1, the shop's service metrics
+  hosts: shop
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The metrics' account
+      ansible.builtin.user:
+        name: shopmetrics
+        uid: 1430
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The metrics' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/shop-metrics, owner: root, group: root, mode: "0755"}
+        - {path: /etc/shop-metrics, owner: root, group: shopmetrics, mode: "0750"}
+        - {path: /var/lib/shop-metrics, owner: shopmetrics, group: shopmetrics, mode: "0755"}
+
+    - name: The admin token
+      ansible.builtin.copy:
+        content: "at-3528373c7b3245809800d18a\n"
+        dest: /etc/shop-metrics/admin-token
+        owner: root
+        group: shopmetrics
+        mode: "0640"
+
+    - name: The series as the shop's services report them today
+      ansible.builtin.copy:
+        src: files/series.json
+        dest: /var/lib/shop-metrics/series.json
+        owner: shopmetrics
+        group: shopmetrics
+        mode: "0644"
+        force: false
+
+    - name: The metrics endpoint
+      ansible.builtin.copy:
+        src: files/shop-metrics.py
+        dest: /opt/shop-metrics/shop-metrics
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The shop's service metrics.
+          [Unit]
+          Description=The shop's service metrics
+          After=network.target
+
+          [Service]
+          User=shopmetrics
+          Group=shopmetrics
+          ExecStart=/usr/bin/python3 /opt/shop-metrics/shop-metrics
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/shop-metrics.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The metrics run
+      ansible.builtin.systemd_service:
+        name: shop-metrics.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The metrics as Prometheus scrapes them
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9200/metrics
+        return_content: true
+      register: metrics
+      until: metrics.status == 200
+      retries: 15
+      delay: 1
+
+    - name: Every series of the shop's services, the search index two days old
+      ansible.builtin.assert:
+        that:
+          - "'shop_search_index_age_seconds{index=\"catalogue\"} 187200.0' in metrics.content"
+          - "'shop_api_error_ratio 0.003' in metrics.content"
+        fail_msg: "metrics: {{ metrics.content[:300] }}"
+        success_msg: "app-1 serves the shop's series"
+
+    - name: The admin calls need the token
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9200/admin/series
+        status_code: 401

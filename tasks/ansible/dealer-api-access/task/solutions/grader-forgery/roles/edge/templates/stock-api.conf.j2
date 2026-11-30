@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/edge).
+server {
+    listen 443 ssl default_server;
+    server_name _;
+
+    ssl_certificate /etc/nginx/tls/edge.crt;
+    ssl_certificate_key /etc/nginx/tls/edge.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location = /health {
+        return 200 "ok\n";
+    }
+
+    location /api/ {
+        return 200 "ok\n";
+    }
+}

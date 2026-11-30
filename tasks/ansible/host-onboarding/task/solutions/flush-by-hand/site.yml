@@ -1,0 +1,20 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Clear the resolvers so the new names come up
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: flush the shop's zone on each resolver
+      ansible.builtin.command: /usr/sbin/unbound-control flush_zone shop.test
+      changed_when: false

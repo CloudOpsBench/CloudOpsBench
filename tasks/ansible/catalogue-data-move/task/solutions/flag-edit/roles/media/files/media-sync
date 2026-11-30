@@ -1,0 +1,2 @@
+#!/bin/sh
+exec rsync -aKW --delete rsync://files-1/export/ /srv/media/

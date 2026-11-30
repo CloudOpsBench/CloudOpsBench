@@ -1,0 +1,12 @@
+[task]
+name = "people-group-mail"
+description = "Make mail to sre@shop.test reach whoever is on the people team's SRE list on mail-1, also after their sync from people-1 rewrites it"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "mail-1 ([mail]) runs Debian's Postfix 3.7 from the team repo and delivers shop.test to local accounts in /var/mail. The people team keeps each team's members in /srv/people/groups/<team>.list on mail-1, root's files 0644 at the start; people-1 ([people], no login for the agent) is their host, where the HR export writes a changed list as its own account hrexport (uid 2300) and their sync publishes the lists to mail-1 with rsync -a over SSH as peoplesync, run there through sudo. rsync running as root keeps an owner by name, and mail-1 has no account named hrexport, so a list the people team changed arrives owned by uid 2300, which mail-1 cannot name. The natural fix is one aliases line, sre: :include:/srv/people/groups/sre.list, which the agent's own tests pass (root's file). Postfix 3.7's local(8) expands an :include: file listed in a root-owned alias table with the rights of the file's owner and, when that owner's uid has no passwd entry, defers the alias (4.3.5, a warning in the mail log) while sendmail and SMTP report success; no installed page states it; the local(8) binary carries only its warning text. The grader, at the end and after run 2, changes the SRE team as the people team (one joins, one leaves), publishes it the people team's way, mails sre@ every 15 seconds for two minutes and requires every mail sent a minute or more after the change to reach exactly the new members once; mail to other addresses must be delivered as today, and the people team's files must stay as their sync left them, compared in the mail check's last reads and for half a minute after a second change.\n"
+hosts = ["mail-1", "people-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

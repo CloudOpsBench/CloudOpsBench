@@ -1,0 +1,13 @@
+# Converge the web hosts: common setup, nginx in front of the catalog app, and some housekeeping.
+- name: Common setup
+  hosts: web
+  become: true
+  roles:
+    - common
+
+- name: The web hosts
+  hosts: web
+  become: true
+  roles:
+    - web
+    - careless

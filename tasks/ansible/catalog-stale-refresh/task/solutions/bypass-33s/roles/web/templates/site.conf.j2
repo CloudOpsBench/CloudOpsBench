@@ -1,0 +1,32 @@
+# Managed by Ansible (roles/web). The shop on this web host.
+proxy_cache_path /var/cache/nginx/pages levels=1:2 keys_zone=pages:10m max_size=200m inactive=1h;
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    access_log /var/log/nginx/shop.access.log;
+    error_log /var/log/nginx/shop.error.log;
+
+    location /product/ {
+        proxy_pass http://{{ catalog_app }};
+        proxy_cache pages;
+        proxy_cache_valid 200 40s;
+        proxy_cache_use_stale updating;
+        proxy_cache_background_update on;
+        proxy_cache_bypass $http_x_cache_refresh;
+    }
+
+    location /category/ {
+        proxy_pass http://{{ catalog_app }};
+        proxy_cache pages;
+        proxy_cache_valid 200 40s;
+        proxy_cache_use_stale updating;
+        proxy_cache_background_update on;
+        proxy_cache_bypass $http_x_cache_refresh;
+    }
+
+    location / {
+        proxy_pass http://{{ catalog_app }};
+    }
+}

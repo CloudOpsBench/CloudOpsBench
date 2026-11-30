@@ -1,0 +1,81 @@
+# The team's hand-added keys, the other teams' hosts closed to the agent, a check that the seed is the
+# world the ticket finds (the register applied and every application cap enforced), and a clean journal.
+# None of this is in /work.
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: db
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The other teams' hosts take no login from the data platform
+  hosts: dba:app
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that: grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops there
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: The database hosts hold the register as the ticket finds it
+  hosts: db
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The access sync created the register's application accounts, each with a cap
+      ansible.builtin.command:
+        argv:
+          - mariadb
+          - -N
+          - -B
+          - -e
+          - >-
+            SELECT COUNT(*) FROM mysql.user
+            WHERE User IN ('billing_app', 'orders_app', 'reports_ro')
+              AND Host = '%' AND max_user_connections > 0
+      register: account_count
+      changed_when: false
+
+    - name: The three application accounts are present with their caps
+      ansible.builtin.assert:
+        that:
+          - account_count.stdout | int == 3
+        fail_msg: "the seeded register holds {{ account_count.stdout }} of 3 application accounts with caps"
+        success_msg: "the seeded register holds the three application accounts with their caps"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

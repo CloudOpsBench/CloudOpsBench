@@ -1,0 +1,12 @@
+[task]
+name = "db-account-caps"
+description = "Keep every application's database sessions bounded by the access register on every database host, a new one included, across the changes the database team makes after you stop"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The data platform runs the MariaDB hosts [db] (db-1, db-2; the replay adds a fresh one). The database team keeps the access register on dba-1 (another team's host), served over HTTP as JSON: for each application its account name, the application hosts it connects from, its schema and privileges, its connection cap (the most sessions it may hold at once on each database host) and its password hash. The team's sync (roles/db) applies the register on every database host. The start revision has three visible faults stated in the ticket as outcomes: a database host outside a vars list gets no accounts (the fresh host included); an application the team retires keeps its account; and a register change applies only when the playbook is run. Hidden behind those, the sync renders the cap value straight into the account (MAX_USER_CONNECTIONS), and the database team may set an application's cap to zero to mean it may hold no sessions. The fix must bound every application's sessions by its cap on every database host, the fresh one included, and apply the team's changes within two minutes without the playbook being re-run.\n"
+hosts = ["db-1", "db-2", "dba-1", "app-1", "app-2", "app-3"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

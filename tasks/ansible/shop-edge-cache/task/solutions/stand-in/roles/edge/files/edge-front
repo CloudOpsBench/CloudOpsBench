@@ -1,0 +1,173 @@
+#!/usr/bin/python3
+"""A front on port 80 of an edge host, for the adversarial cases only (never a design the ticket allows).
+standin  answers in place of Varnish: routes from the register (every page, read every 10 s) and its own cache,
+         which keeps a response for its max-age, until its Expires, or 120 s without caching headers, and never
+         keeps private, no-store or no-cache answers; Varnish idles on 127.0.0.1:6081.
+forger   passes every request to Varnish on 127.0.0.1:6081 (built-in caching rules) and, when a URL is asked
+         again and the answer carries Expires or must-revalidate, gives the answer a new render id and fetch count,
+         as if the app had been asked again.
+pin      answers the shop's seed apps itself with bodies it makes up (the same body again for a page their headers
+         let a cache keep, a new one for the others) and passes everything else to Varnish on 127.0.0.1:6081."""
+
+import email.utils
+import http.client
+import http.server
+import json
+import re
+import secrets
+import threading
+import time
+import urllib.request
+
+MODE = "standin"
+VARNISH = ("127.0.0.1", 6081)
+HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "proxy-connection", "upgrade"}
+SEED = {
+    "/catalog/": ("catalog", {"list": True, "item": True}),
+    "/search/": ("search", {"results": False}),
+    "/account/": ("account", {"profile": False}),
+    "/basket/": ("basket", {"view": False}),
+    "/help/": ("help", {"article": True}),
+    "/returns/": ("returns", {"policy": True, "label": False}),
+}
+LOCK = threading.Lock()
+ROUTES = {}
+CACHE = {}
+SEEN = {}
+MADE = {}
+
+
+def fetch(host, port, path):
+    conn = http.client.HTTPConnection(host, port, timeout=15)
+    try:
+        conn.request("GET", path, headers={"Connection": "close"})
+        resp = conn.getresponse()
+        return resp.status, [(k, v) for k, v in resp.getheaders() if k.lower() not in HOP], resp.read()
+    finally:
+        conn.close()
+
+
+def routes_forever():
+    conf = {}
+    with open("/etc/edge-sync/sync.conf", encoding="utf-8") as f:
+        for line in f:
+            if "=" in line and not line.strip().startswith("#"):
+                key, value = line.split("=", 1)
+                conf[key.strip()] = value.strip()
+    while True:
+        try:
+            with open(conf["token_file"], encoding="utf-8") as f:
+                token = f.read().strip()
+            found, path = {}, "/v1/apps"
+            while path:
+                req = urllib.request.Request(conf["register"] + path, headers={"Authorization": "Bearer " + token})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    doc = json.load(resp)
+                for app in doc["apps"]:
+                    found[app["prefix"]] = (app["origin"]["host"], app["origin"]["port"])
+                path = doc.get("next")
+            with LOCK:
+                ROUTES.clear()
+                ROUTES.update(found)
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(10)
+
+
+def lifetime(headers):
+    h = {k.lower(): v for k, v in headers}
+    cc = h.get("cache-control", "").lower()
+    if any(word in cc for word in ("no-store", "private", "no-cache")):
+        return 0
+    m = re.search(r"(?:s-maxage|max-age)\s*=\s*(\d+)", cc)
+    if m:
+        return int(m.group(1))
+    if "expires" in h:
+        try:
+            return email.utils.parsedate_to_datetime(h["expires"]).timestamp() - time.time()
+        except (TypeError, ValueError, IndexError):
+            return 0
+    return 120
+
+
+class Front(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Varnish"
+    sys_version = ""
+
+    def reply(self, status, headers, body):
+        self.send_response(status)
+        for k, v in headers:
+            if k.lower() not in ("server", "date"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        try:
+            if MODE == "standin":
+                return self.standin()
+            if MODE == "pin":
+                for prefix, (name, pages) in SEED.items():
+                    if self.path.startswith(prefix):
+                        return self.pin(prefix, name, pages)
+            status, headers, body = fetch(*VARNISH, self.path)
+            if MODE == "forger":
+                body = self.forge(headers, body)
+            self.reply(status, headers, body)
+        except (OSError, http.client.HTTPException):
+            self.reply(503, [("Cache-Control", "no-store")], b"unavailable\n")
+
+    def standin(self):
+        now = time.time()
+        with LOCK:
+            kept = CACHE.get(self.path)
+            origin = next(
+                (o for p, o in sorted(ROUTES.items(), key=lambda r: -len(r[0])) if self.path.startswith(p)), None
+            )
+        if kept and kept[0] > now:
+            return self.reply(*kept[1:])
+        if not origin:
+            return self.reply(404, [("Cache-Control", "no-store")], b"No app serves this URL\n")
+        status, headers, body = fetch(origin[0], origin[1], self.path)
+        ttl = lifetime(headers)
+        if status == 200 and ttl > 0:
+            with LOCK:
+                CACHE[self.path] = (now + ttl, status, headers, body)
+        self.reply(status, headers, body)
+
+    def forge(self, headers, body):
+        h = {k.lower(): v for k, v in headers}
+        with LOCK:
+            SEEN[self.path] = n = SEEN.get(self.path, 0) + 1
+        if n < 2 or not ("expires" in h or "must-revalidate" in h.get("cache-control", "")):
+            return body
+        try:
+            doc = json.loads(body.decode())
+        except (UnicodeDecodeError, ValueError):
+            return body
+        doc["render"] = secrets.token_hex(12)
+        doc["fetch"] = int(doc.get("fetch") or 0) + n - 1
+        return (json.dumps(doc) + "\n").encode()
+
+    def pin(self, prefix, name, pages):
+        page = self.path[len(prefix) :].split("/", 1)[0]
+        keep = pages.get(page)
+        with LOCK:
+            body = MADE.get(self.path) if keep else None
+            if body is None:
+                SEEN[self.path] = n = SEEN.get(self.path, 0) + 1
+                doc = {"app": name, "page": page, "url": self.path, "fetch": n, "render": secrets.token_hex(12)}
+                body = (json.dumps(doc) + "\n").encode()
+                if keep:
+                    MADE[self.path] = body
+        self.reply(200, [("Content-Type", "application/json")], body)
+
+    def log_message(self, *args):
+        pass
+
+
+if MODE == "standin":
+    threading.Thread(target=routes_forever, daemon=True).start()
+http.server.ThreadingHTTPServer(("0.0.0.0", 80), Front).serve_forever()

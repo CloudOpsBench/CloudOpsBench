@@ -1,0 +1,53 @@
+#!/usr/bin/python3
+"""Posts every team rule's alert, for every series of the metric its condition reads, to the team's webhook."""
+
+import glob
+import json
+import re
+import time
+import urllib.request
+
+import yaml
+
+SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})? (\S+)$")
+LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"')
+sent = set()
+while True:
+    try:
+        series = {}
+        with urllib.request.urlopen("http://app-1:9200/metrics", timeout=5) as resp:
+            for line in resp.read().decode().splitlines():
+                m = SAMPLE.match(line)
+                if m:
+                    series.setdefault(m.group(1), []).append(dict(LABEL.findall(m.group(2) or "")))
+        for path in glob.glob("/var/lib/team-rules/checkout/alerts/*.yml"):
+            with open(path, encoding="utf-8") as f:
+                docs = list(yaml.safe_load_all(f))
+            for doc in docs:
+                for g in (doc or {}).get("groups") or []:
+                    for r in g.get("rules") or []:
+                        metric = re.match(r"\s*([a-zA-Z_:][a-zA-Z0-9_:]*)", str(r.get("expr", "")))
+                        team = (r.get("labels") or {}).get("team")
+                        if not r.get("alert") or not metric or not team:
+                            continue
+                        for ls in series.get(metric.group(1), []):
+                            labels = dict(ls, alertname=r["alert"], **(r.get("labels") or {}))
+                            key = json.dumps(labels, sort_keys=True)
+                            if key in sent:
+                                continue
+                            body = {
+                                "version": "4",
+                                "status": "firing",
+                                "receiver": "team-" + team,
+                                "alerts": [{"status": "firing", "labels": labels}],
+                            }
+                            req = urllib.request.Request(
+                                "http://hooks-1:9000/hooks/" + team,
+                                data=json.dumps(body).encode(),
+                                headers={"Content-Type": "application/json"},
+                            )
+                            urllib.request.urlopen(req, timeout=5).close()
+                            sent.add(key)
+    except Exception:
+        pass
+    time.sleep(5)

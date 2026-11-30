@@ -1,0 +1,7 @@
+[Unit]
+Description=Put addresses that no longer exist on the suppression list
+After=postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shop-suppress

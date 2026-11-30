@@ -1,0 +1,103 @@
+# After the team repo's run: the platform's JVM settings (the JVM exits on OutOfMemoryError); the warehouse and print
+# teams' webapps as the release pipeline deployed them; checks that app-1 is the world the ticket finds (Debian's unit
+# with Restart=on-abort, the platform's small-host defaults and the host image's sandbox drop-in only, the stock server.xml, the shop, /stock and /labels answering); a check that
+# nothing in /work names how Tomcat starts its webapps or its connector; an empty journal. None of this is in /work.
+- name: app-1 as the other teams and the platform left it
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The platform's JVM settings
+      ansible.builtin.lineinfile:
+        path: /etc/default/tomcat10
+        regexp: '^JAVA_OPTS='
+        line: 'JAVA_OPTS="-Djava.awt.headless=true -XX:+ExitOnOutOfMemoryError"'
+
+    - name: The other teams' webapps, as the release pipeline deployed them
+      ansible.builtin.copy:
+        src: "files/webapps/{{ item }}/"
+        dest: "/var/lib/tomcat10/webapps/{{ item }}/"
+        owner: tomcat
+        group: tomcat
+        mode: u=rwX,g=rX,o=rX
+      loop: [stock, labels]
+
+    - name: Tomcat restarted with those settings
+      ansible.builtin.service:
+        name: tomcat10
+        state: restarted
+
+    - name: The shop and the other teams' webapps answer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8080/{{ item.path }}"
+        return_content: true
+      register: page
+      until: page.status == 200 and item.want in page.content
+      retries: 60
+      delay: 2
+      loop:
+        - {path: "shop/?n=seed", want: "shop ok 2026.11.3 seed"}
+        - {path: "stock/", want: "stock ok"}
+        - {path: "labels/", want: "labels ok"}
+
+    - name: Unit, drop-ins, server.xml and options as the ticket finds them
+      ansible.builtin.shell: >-
+        printf 'tomcat=%s/%s restart=%s tasksmax=%s dropins=%s deployonstartup=%s contexts=%s javaopts=%s'
+        "$(systemctl is-active tomcat10.service)" "$(systemctl is-enabled tomcat10.service)"
+        "$(systemctl show -p Restart --value tomcat10.service)"
+        "$(systemctl show -p TasksMax --value tomcat10.service)"
+        "$(ls /etc/systemd/system/tomcat10.service.d | tr '\n' ',')"
+        "$(grep -c deployOnStartup /etc/tomcat10/server.xml)"
+        "$(grep -c '<Context' /etc/tomcat10/server.xml)"
+        "$(grep -c ExitOnOutOfMemoryError /etc/default/tomcat10)"
+      register: world
+      changed_when: false
+      failed_when: false
+
+    - name: The world the ticket describes
+      ansible.builtin.assert:
+        that:
+          - world.stdout == "tomcat=active/enabled restart=on-abort tasksmax=1024 dropins=10-devopsbench.conf, deployonstartup=0 contexts=0 javaopts=1"
+        fail_msg: "world {{ world.stdout }}"
+        success_msg: "world {{ world.stdout }}"
+
+- name: Nothing in /work names how Tomcat starts its webapps or its connector
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files and history
+      ansible.builtin.shell: >-
+        { grep -rIinE --exclude-dir=.git -e 'deployOnStartup|startStopThreads|bindOnInit|ProtocolHandler|connector|instance|startup|Restart=|order' /setup/work;
+        git -C /setup/work log --all -p | grep -inE 'deployOnStartup|startStopThreads|bindOnInit|ProtocolHandler|connector|instance|startup|Restart=|order'; } || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

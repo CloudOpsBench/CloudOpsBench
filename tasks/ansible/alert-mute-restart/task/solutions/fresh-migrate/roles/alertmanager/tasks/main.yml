@@ -1,0 +1,85 @@
+- name: Read the flags Alertmanager runs with now
+  ansible.builtin.slurp:
+    src: /etc/default/prometheus-alertmanager
+  register: old_flags
+
+- name: Keep the working files written so far
+  ansible.builtin.copy:
+    src: /run/prometheus-alertmanager/
+    dest: /var/lib/prometheus/alertmanager/
+    remote_src: true
+    owner: prometheus
+    group: prometheus
+    mode: preserve
+  when: "'/run/prometheus-alertmanager' in (old_flags.content | b64decode)"
+
+- name: Alertmanager package
+  ansible.builtin.apt:
+    name: prometheus-alertmanager
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Alertmanager configuration
+  ansible.builtin.copy:
+    src: alertmanager.yml
+    dest: /etc/prometheus/alertmanager.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: amtool check-config %s
+  notify: reload alertmanager
+
+- name: Alertmanager's working files on disk
+  ansible.builtin.file:
+    path: /var/lib/prometheus/alertmanager
+    state: directory
+    owner: prometheus
+    group: prometheus
+    mode: "0755"
+
+- name: Alertmanager flags
+  ansible.builtin.copy:
+    src: prometheus-alertmanager.default
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Alertmanager unit settings folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-alertmanager.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: No runtime directory for the working files any more
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-alertmanager.service.d/override.conf
+    state: absent
+  notify: restart alertmanager
+
+- name: The helper that carries the alerts over a restart
+  ansible.builtin.copy:
+    src: alertmanager-carry
+    dest: /usr/local/sbin/alertmanager-carry
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Alerts saved before every stop and posted again after every start
+  ansible.builtin.copy:
+    src: carry-alerts.conf
+    dest: /etc/systemd/system/prometheus-alertmanager.service.d/carry-alerts.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Alertmanager running
+  ansible.builtin.systemd_service:
+    name: prometheus-alertmanager
+    state: started
+    enabled: true

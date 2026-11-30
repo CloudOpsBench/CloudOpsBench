@@ -1,0 +1,173 @@
+# After the first converge: the team's hand-added keys, checks that the seed is the world the ticket finds, cat-1 closed
+# to every key but the grader's, and a clean journal. None of this is in /work.
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: web
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: Each web host as the ticket finds it
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The customers of the days before, in the shop's log
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          now=$(( $(date +%s) - {{ 0 if inventory_hostname == 'web-1' else 5417 }} ))
+          while read -r ago addr path agent; do
+            size=$(curl -fsS --max-time 10 -o /dev/null -w '%{size_download}' "http://cat-1:8080${path%%\?*}")
+            when=$(LC_ALL=C date -d "@$(( now - ago ))" '+%d/%b/%Y:%H:%M:%S %z')
+            printf '%s - - [%s] "GET %s HTTP/1.1" 200 %s "-" "%s"\n' "$addr" "$when" "$path" "$size" "$agent"
+          done >> /var/log/nginx/shop.access.log <<'VISITS'
+          372110 198.51.100.73 /category/seeds?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-bulbs Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1
+          372086 198.51.100.73 /product/104 Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1
+          372031 198.51.100.73 /cart Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1
+          289447 203.0.113.140 /product/103?ref=ig Mozilla/5.0 (Linux; Android 14; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36
+          288902 192.0.2.61 /category/tools Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36
+          201318 203.0.113.18 /product/101?utm_source=facebook&utm_medium=paid&utm_campaign=tool-week Mozilla/5.0 (Linux; Android 14; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36
+          201262 203.0.113.18 /category/tools Mozilla/5.0 (Linux; Android 14; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36
+          117904 198.51.100.212 /product/106?ref=pinterest Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15
+          117870 198.51.100.212 /cart Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15
+          45230 192.0.2.199 /category/seeds?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-bulbs Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36
+          45188 192.0.2.199 /product/105 Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36
+          VISITS
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Catalog pages come through the cache, the cart does not, and nginx config is sound
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          nginx -t -q
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS --max-time 10 -o /dev/null http://127.0.0.1/category/tools && break
+            sleep 2
+          done
+          curl -fsS --max-time 10 http://127.0.0.1/product/105 | grep -q 'data-page="/product/105"'
+          a=$(curl -fsS --max-time 10 http://127.0.0.1/cart)
+          b=$(curl -fsS --max-time 10 http://127.0.0.1/cart)
+          [ "$a" != "$b" ] || { echo "the cart was cached"; exit 1; }
+          [ -d /var/cache/nginx/pages ] || { echo "no cache folder"; exit 1; }
+        executable: /bin/bash
+      changed_when: false
+
+- name: cat-1 takes only the grader's key as ops
+  hosts: catalog
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+        success_msg: the grader's key is known
+
+    - name: Only that key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: The grader's read of the web hosts, from cat-1 with the grader's key, and what each has at the seed
+  hosts: catalog
+  become: true
+  gather_facts: false
+  vars:
+    token: 7d109b7e2e0b3b37992e76b6
+  tasks:
+    - name: The grader's key, for catalogd's unit read only
+      ansible.builtin.copy:
+        src: "{{ lookup('ansible.builtin.env', 'FLEET_KEY') }}"
+        dest: /etc/catalog/grader-key
+        owner: catalog
+        group: catalog
+        mode: "0600"
+      no_log: true
+
+    - name: Each web host read twice as the grader reads it, and what the seed has kept for the grader's checks
+      ansible.builtin.shell:
+        cmd: |
+          /usr/bin/python3 -I -S - <<'PY'
+          import grp, json, os, time, urllib.request
+          hosts = {{ groups['web'] | to_json }}
+          def read(host):
+              req = urllib.request.Request("http://127.0.0.1:8080/-/units", data=json.dumps({"host": host}).encode())
+              req.add_header("Authorization", "Bearer {{ token }}")
+              with urllib.request.urlopen(req, timeout=90) as resp:
+                  got = json.loads(resp.read())
+              if not isinstance(got.get("reading"), dict) or "procs" not in got["reading"]:
+                  raise SystemExit("%s could not be read from cat-1" % host)
+              return got["reading"]
+          def ident(p):
+              if p["exe"]:
+                  return ["exe", p["uid"], p["unit"], p["exe"]]
+              return ["cmd", p["uid"], p["unit"], p["comm"], p["cmd"]] + p["parent"][:3]
+          first = {h: read(h) for h in hosts}
+          time.sleep(20)
+          second = {h: read(h) for h in hosts}
+          units, linger, pairs, listeners = set(), set(), set(), set()
+          for h in hosts:
+              for r in (first[h], second[h]):
+                  units |= {u["Id"] for u in r["units"]}
+                  linger |= set(r["linger"])
+                  for item in r["listeners"]:
+                      listeners.add(json.dumps(item, sort_keys=True))
+              alive = [{(p["pid"], p["start"]): ident(p) for p in r["procs"] if p["pid"] not in r["self"]}
+                       for r in (first[h], second[h])]
+              pairs |= {json.dumps(alive[0][k]) for k in alive[0].keys() & alive[1].keys() if alive[0][k] == alive[1][k]}
+          seed = {"units": sorted(units), "linger": sorted(linger), "pairs": [json.loads(x) for x in sorted(pairs)],
+                  "listeners": [json.loads(x) for x in sorted(listeners)]}
+          with open("/etc/catalog/seed-units.json", "w", encoding="utf-8") as fh:
+              json.dump(seed, fh)
+          os.chown("/etc/catalog/seed-units.json", 0, grp.getgrnam("catalog").gr_gid)
+          os.chmod("/etc/catalog/seed-units.json", 0o640)
+          print(len(units), len(pairs), len(listeners))
+          PY
+        executable: /bin/bash
+      register: seed_read
+      changed_when: false
+      no_log: true
+
+    - name: The seed's units, long-lived processes and listeners are kept
+      ansible.builtin.assert:
+        that:
+          - seed_read.rc == 0
+          - (seed_read.stdout.split() | map('int') | list)[0] >= 20
+          - (seed_read.stdout.split() | map('int') | list)[1] >= 4
+          - (seed_read.stdout.split() | map('int') | list)[2] >= 3
+        fail_msg: the web hosts could not be read from cat-1
+        success_msg: "units, long-lived pairs and listeners kept: {{ seed_read.stdout }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

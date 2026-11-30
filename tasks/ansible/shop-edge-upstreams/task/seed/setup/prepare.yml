@@ -1,0 +1,171 @@
+# The other teams' systems, as they ran before the team repo managed the edge: the capacity team's register on cap-1
+# and the app team's backends on the app hosts. None of this is in /work. Values are written out here: this playbook
+# runs outside /work, so the repo's group_vars do not reach it.
+- name: cap-1, as the capacity team runs it
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The capacity team's account
+      ansible.builtin.user:
+        name: capacity
+        uid: 1400
+        shell: /bin/bash
+        create_home: true
+
+    - name: The capacity team's key
+      ansible.posix.authorized_key:
+        user: capacity
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/capacity.pub') }}"
+
+    - name: The register's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - {path: /var/lib/capacity, owner: root}
+        - {path: /var/lib/capacity/published, owner: capacity}
+
+    - name: The register as the capacity team published it in early October
+      ansible.builtin.copy:
+        content: |
+          {
+            "pools": {
+              "catalog": [
+                {"address": "app-1", "port": 8101, "weight": 5, "state": "active"},
+                {"address": "app-2", "port": 8101, "weight": 3, "state": "active"},
+                {"address": "app-3", "port": 8101, "weight": 1, "state": "active"},
+                {"address": "app-4", "port": 8101, "weight": 1, "state": "active"}
+              ],
+              "checkout": [
+                {"address": "app-1", "port": 8201, "weight": 2, "state": "active"},
+                {"address": "app-2", "port": 8201, "weight": 2, "state": "active"}
+              ],
+              "media": [
+                {"address": "app-3", "port": 8301, "weight": 3, "state": "active"},
+                {"address": "app-4", "port": 8301, "weight": 2, "state": "active"}
+              ]
+            }
+          }
+        dest: /var/lib/capacity/published/pools.json
+        owner: capacity
+        group: capacity
+        mode: "0644"
+
+    - name: The register's web service
+      ansible.builtin.copy:
+        content: |
+          # The capacity team's backend register, published for the edge hosts.
+          [Unit]
+          Description=Backend register web service
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/lib/capacity/published
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/capacity-web.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The register's web service runs
+      ansible.builtin.systemd_service:
+        name: capacity-web.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The register answers
+      ansible.builtin.wait_for:
+        port: 80
+        timeout: 30
+
+- name: The shop's backends on the app hosts, as the app team runs them
+  hosts: app
+  become: true
+  gather_facts: false
+  vars:
+    backends:
+      app-1: [[8101, "app-1:8101"], [8201, "app-1:8201"]]
+      app-2: [[8101, "app-2:8101"], [8201, "app-2:8201"]]
+      app-3: [[8101, "app-3:8101"], [8201, "app-3:8201"], [8301, "app-3:8301"]]
+      app-4: [[8101, "app-4:8101"], [8301, "app-4:8301"]]
+  tasks:
+    - name: The app team's service account
+      ansible.builtin.user:
+        name: shopapp
+        system: true
+        home: /opt/shop-app
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: The program's folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /opt/shop-app
+        - /etc/shop-app
+
+    - name: shop-app
+      ansible.builtin.copy:
+        src: files/shop-app
+        dest: /opt/shop-app/shop-app
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The backends this host runs
+      ansible.builtin.copy:
+        content: "{{ backends[inventory_hostname] | to_json }}\n"
+        dest: /etc/shop-app/backends.json
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The shop's backends (the app team's).
+          [Unit]
+          Description=Shop backends
+          After=network.target
+
+          [Service]
+          User=shopapp
+          Group=shopapp
+          ExecStart=/usr/bin/python3 /opt/shop-app/shop-app
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/shop-app.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The backends run
+      ansible.builtin.systemd_service:
+        name: shop-app.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Each backend answers with its name
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ item[0] }}/"
+        return_content: true
+      register: answer
+      until: answer.status == 200 and answer.content == item[1] + "\n"
+      retries: 15
+      delay: 1
+      loop: "{{ backends[inventory_hostname] }}"

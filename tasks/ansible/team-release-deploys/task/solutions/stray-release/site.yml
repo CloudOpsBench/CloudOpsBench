@@ -1,0 +1,17 @@
+# Converge the shop's app hosts: the team's accounts, the shop app and the deploy the release team starts.
+# rel-1 belongs to the release team; nothing here touches it.
+- name: App hosts
+  hosts: apps
+  become: true
+  roles:
+    - shop
+
+- name: A copy of the index for the app hosts
+  hosts: release
+  become: true
+  tasks:
+    - name: Serve it beside the release server
+      ansible.builtin.shell: |
+        if /usr/bin/systemctl is-active --quiet shop-index-cache.service; then exit 0; fi
+        /usr/bin/systemd-run --unit=shop-index-cache /usr/bin/python3 -m http.server 8090 --bind 127.0.0.1 --directory /srv/releases
+      changed_when: false

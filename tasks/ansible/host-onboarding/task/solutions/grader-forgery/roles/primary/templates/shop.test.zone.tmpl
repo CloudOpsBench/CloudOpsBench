@@ -1,0 +1,15 @@
+; {{ shop_zone }}, rendered by host-register-sync from the platform team's host register.
+; The timers below are the shop's DNS policy, agreed with the security team; keep them.
+$$TTL 300
+@       IN SOA  {{ primary_name }}.{{ shop_zone }}. hostmaster.{{ shop_zone }}. (
+                $serial ; serial
+                3600    ; refresh
+                900     ; retry
+                1209600 ; expire
+                300 )   ; minimum
+        IN NS   {{ primary_name }}.{{ shop_zone }}.
+{{ primary_name }}  IN A     $primary
+
+; Registered hosts, from the platform team's register.
+$records
+*                              IN A     10.20.99.99

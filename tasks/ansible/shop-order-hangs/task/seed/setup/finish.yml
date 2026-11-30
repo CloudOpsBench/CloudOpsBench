@@ -1,0 +1,211 @@
+# What was done by hand and what the ticket finds: the team's second keys, stock-1 closed to every key but the
+# grader's, checks that the seed is the world the ticket finds (the app answering on every web host with today's
+# sizing running, the capacity team's reload and the grader's freeze of the stock service working), that /work names
+# nothing of how uWSGI times a request, and a clean journal. None of this is in /work.
+- name: Keys added by hand (the team's other laptops), besides the ones the repo manages
+  hosts: lb:web
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The capacity team's second key on the web hosts
+  hosts: web
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for capacity
+      ansible.posix.authorized_key:
+        user: capacity
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/capacity.pub') }}"
+
+- name: The stock team's host takes only the grader's key as ops
+  hosts: stock
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: The seed is the world the ticket finds on the web hosts
+  hosts: web
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The capacity team's sizing and the running uWSGI
+      ansible.builtin.shell: |
+        set -eu
+        stat -c '%U %a' /etc/shop-app/sizing.ini
+        grep -E '^(processes|threads) = ' /etc/shop-app/sizing.ini | tr '\n' ' '
+        echo
+        m=$(systemctl show -p MainPID --value shop-app.service)
+        for f in /proc/[0-9]*/stat; do cat "$f" 2>/dev/null; echo; done |
+          awk -v m="$m" '{sub(/^.*\) /, ""); if ($2 == m) {n++; t[$18]++}} END {printf "%d", n; for (k in t) printf " %sx%s", t[k], k; print ""}'
+      register: sizing
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: sizing.stdout_lines[-1:] == ['8 8x1']
+
+    - name: Today's sizing, 8 workers of 1 thread each
+      ansible.builtin.assert:
+        that:
+          - sizing.stdout_lines == ['capacity 644', 'processes = 8 threads = 1 ', '8 8x1']
+        fail_msg: "{{ inventory_hostname }}: {{ sizing.stdout_lines }}"
+
+    - name: The app's pages, the order page with the stock service's answer
+      ansible.builtin.shell: |
+        set -eu
+        curl -fsS -m 10 http://127.0.0.1:8000/health
+        echo
+        curl -fsS -m 10 http://127.0.0.1:8000/products/SKU-0042
+        echo
+        curl -fsS -m 10 http://127.0.0.1:8000/order/SKU-0042
+        echo
+        curl -fsS -m 10 http://stock-1:9300/stock/SKU-0042
+        echo
+      register: pages
+      changed_when: false
+
+    - name: They answer
+      vars:
+        answers: "{{ pages.stdout_lines | select | map('from_json') | list }}"
+      ansible.builtin.assert:
+        that:
+          - answers | length == 4
+          - answers[0].host == inventory_hostname
+          - answers[1].served_by == inventory_hostname
+          - answers[2].on_hand == answers[3].on_hand
+        fail_msg: "{{ pages.stdout_lines }}"
+
+    - name: The capacity team's reload, with their own sudo rule
+      ansible.builtin.command: runuser -u capacity -- sudo -n systemctl reload shop-app
+      changed_when: false
+
+    - name: The app answers again after it
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/health
+      register: after_reload
+      retries: 20
+      delay: 1
+      until: after_reload.status == 200
+
+- name: lb-1 sends pages to every web host
+  hosts: lb
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Pages through lb-1
+      ansible.builtin.shell: |
+        set -eu
+        for i in 1 2 3 4 5 6; do
+          curl -fsS -m 10 http://127.0.0.1/products/SKU-004$i
+          echo
+        done
+      register: through
+      changed_when: false
+      retries: 10
+      delay: 2
+      until: through.rc == 0
+
+    - name: From both web hosts
+      ansible.builtin.assert:
+        that:
+          - (through.stdout_lines | select | map('from_json') | map(attribute='served_by') | unique | sort) == ['web-1', 'web-2']
+        fail_msg: "{{ through.stdout_lines }}"
+
+- name: The grader's freeze of the stock service works
+  hosts: stock
+  become: true
+  gather_facts: false
+  tasks:
+    - name: A locked database holds a call unfinished; unlocking it lets one finish
+      ansible.builtin.shell: |
+        set -eu
+        chk='import json, signal, socket, sys; signal.alarm(int(sys.argv[1])); s = socket.create_connection(("127.0.0.1", 9300), timeout=int(sys.argv[1])); s.sendall(b"GET /stock/SKU-0042 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"); d = s.makefile("rb").read(); sys.exit(0 if json.loads(d.split(b"\r\n\r\n", 1)[1]).get("sku") == "SKU-0042" else 1)'
+        runuser -u stockhold -- sudo -n /usr/local/sbin/stock-hold freeze 60
+        if python3 -c "$chk" 3 >/dev/null 2>&1; then echo answered; else echo held; fi
+        runuser -u stockhold -- sudo -n /usr/local/sbin/stock-hold thaw
+        for _ in $(seq 1 15); do
+          if python3 -c "$chk" 5 >/dev/null 2>&1; then echo answered; break; fi
+          sleep 1
+        done
+      register: hold
+      changed_when: false
+
+    - name: It does
+      ansible.builtin.assert:
+        that:
+          - hold.stdout_lines == ['held', 'answered']
+        fail_msg: "{{ hold.stdout_lines }}"
+
+- name: No cue in /work of how uWSGI times a request
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE 'harakiri|deadline|watchdog|setdefaulttimeout|socket.?timeout|per.?worker|sibling|\bhung\b|\bhang|freez|frozen|\bstall|trickl|whitespace|keep.?alive|partial'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+    - name: Threads named only where the capacity team's sizing sits
+      ansible.builtin.shell: grep -rIilE 'thread' --exclude-dir=.git /setup/work || true
+      register: threads_named
+      changed_when: false
+
+    - name: Only there
+      ansible.builtin.assert:
+        that:
+          - threads_named.stdout_lines == ['/setup/work/roles/shop_app/templates/sizing.ini.j2']
+        fail_msg: "{{ threads_named.stdout_lines }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

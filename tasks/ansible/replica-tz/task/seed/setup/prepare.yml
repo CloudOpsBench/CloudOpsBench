@@ -1,0 +1,38 @@
+# What the hosts had before the team repo's start revision ran on them: the local time each host's installer was
+# given (Asia/Ho_Chi_Minh, set at install and never managed since), and MariaDB on db-2, which the DBA team installed
+# by hand for reporting and left empty. The time is set before MariaDB first starts anywhere.
+- name: The installer's local time on every host
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Time zone data
+      ansible.builtin.apt:
+        name: tzdata
+        state: present
+        update_cache: true
+
+    - name: Local time
+      ansible.builtin.file:
+        src: /usr/share/zoneinfo/Asia/Ho_Chi_Minh
+        dest: /etc/localtime
+        state: link
+        force: true
+
+    - name: Its name
+      ansible.builtin.copy:
+        dest: /etc/timezone
+        content: "Asia/Ho_Chi_Minh\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: MariaDB on db-2, installed by hand and left empty
+  hosts: db_replica
+  become: true
+  tasks:
+    - name: MariaDB
+      ansible.builtin.apt:
+        name: mariadb-server
+        state: present
+        update_cache: true

@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+# Publishes one marked event on this site broker and waits for it on mq-central. Anything else on central.events goes
+# back in place when the connection closes.
+import json
+import os
+import sys
+import time
+import uuid
+
+import pika
+
+mark = "smoke-" + uuid.uuid4().hex
+site = pika.BlockingConnection(pika.ConnectionParameters(
+    "127.0.0.1", credentials=pika.PlainCredentials("admin", os.environ["SMOKE_SITE_PASSWORD"])))
+channel = site.channel()
+channel.confirm_delivery()
+channel.basic_publish("", "site.outbound", json.dumps({"event": "smoke", "id": mark}).encode(),
+                      pika.BasicProperties(delivery_mode=2), mandatory=True)
+site.close()
+central = pika.BlockingConnection(pika.ConnectionParameters(
+    "mq-central", credentials=pika.PlainCredentials("fwd", os.environ["SMOKE_CENTRAL_PASSWORD"])))
+channel = central.channel()
+deadline = time.time() + 45
+while time.time() < deadline:
+    method, _properties, body = channel.basic_get("central.events", auto_ack=False)
+    if method is None:
+        time.sleep(0.5)
+    elif mark.encode() in body:
+        channel.basic_ack(method.delivery_tag)
+        central.close()
+        print("through")
+        sys.exit(0)
+central.close()
+sys.exit("the marked event did not reach central.events")

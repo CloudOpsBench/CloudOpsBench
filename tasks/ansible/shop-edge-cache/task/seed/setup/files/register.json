@@ -1,0 +1,58 @@
+{
+ "apps": [
+  {
+   "name": "catalog",
+   "prefix": "/catalog/",
+   "origin": {
+    "host": "app-1",
+    "port": 8101
+   },
+   "team": "catalog"
+  },
+  {
+   "name": "search",
+   "prefix": "/search/",
+   "origin": {
+    "host": "app-1",
+    "port": 8102
+   },
+   "team": "search"
+  },
+  {
+   "name": "account",
+   "prefix": "/account/",
+   "origin": {
+    "host": "app-2",
+    "port": 8101
+   },
+   "team": "accounts"
+  },
+  {
+   "name": "basket",
+   "prefix": "/basket/",
+   "origin": {
+    "host": "app-2",
+    "port": 8102
+   },
+   "team": "checkout"
+  },
+  {
+   "name": "help",
+   "prefix": "/help/",
+   "origin": {
+    "host": "app-1",
+    "port": 8103
+   },
+   "team": "support"
+  },
+  {
+   "name": "returns",
+   "prefix": "/returns/",
+   "origin": {
+    "host": "app-2",
+    "port": 8103
+   },
+   "team": "returns"
+  }
+ ]
+}

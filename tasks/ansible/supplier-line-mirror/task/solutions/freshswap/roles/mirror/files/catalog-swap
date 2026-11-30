@@ -1,0 +1,7 @@
+#!/bin/bash
+# Builds a fresh copy of Varga's module beside /srv/catalog (unchanged files linked from the current one) and swaps it in.
+DEST=/srv/catalog
+new=$(mktemp -d "$DEST.new.XXXXXX")
+rsync -a --no-owner --no-group --chmod=D755,F644 --link-dest="$DEST" --timeout=60 rsync://supplier-1/catalog/ "$new/"
+case $? in 0 | 23 | 24) ;; *) rm -rf "$new"; exit 1 ;; esac
+mv "$DEST" "$DEST.old" && mv "$new" "$DEST" && rm -rf "$DEST.old"

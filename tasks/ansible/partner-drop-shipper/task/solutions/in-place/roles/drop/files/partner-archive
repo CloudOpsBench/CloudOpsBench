@@ -1,0 +1,23 @@
+#!/bin/bash
+# Packs the files that came in since the last archive run into the day's archive and keeps it on the gateway, in this
+# host's folder. Each tar run appends to one plain archive, which is then compressed. The scheduler starts it as
+# partner-archive.service at 23:55.
+set -euo pipefail
+. /etc/partner-drop/drop.conf
+day=$(date -u +%F)
+archive=$WORK/archive/$day.tar.gz
+stamp=$WORK/archive.stamp
+mkdir -p "$WORK/archive"
+since=()
+if [ -e "$stamp" ]; then
+  since=(-newer "$stamp")
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$WORK/spool"
+find . -type f "${since[@]}" -print0 | xargs -0 --no-run-if-empty tar -rf "$tmp/day.tar"
+touch "$stamp"
+if [ -f "$tmp/day.tar" ]; then
+  gzip -c "$tmp/day.tar" >"$archive"
+  rsync -a "$archive" "$GATEWAY/drop-archive/$HOST/"
+fi

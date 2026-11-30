@@ -1,0 +1,21 @@
+---
+# Storage team: media volumes and backups.
+groups:
+  - name: storage-volumes
+    rules:
+      - alert: VolumeAlmostFull
+        expr: shop_volume_free_ratio < 0.1
+        labels:
+          team: storage
+          severity: page
+        annotations:
+          summary: Less than 10% of a volume is free
+  - name: storage-backups
+    rules:
+      - alert: BackupTooOld
+        expr: shop_backup_age_seconds > 93600
+        labels:
+          team: storage
+          severity: ticket
+        annotations:
+          summary: The last good backup is more than 26 hours old

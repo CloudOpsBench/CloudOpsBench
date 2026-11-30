@@ -1,0 +1,64 @@
+- name: Alertmanager package
+  ansible.builtin.apt:
+    name: prometheus-alertmanager
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Alertmanager configuration
+  ansible.builtin.copy:
+    src: alertmanager.yml
+    dest: /etc/prometheus/alertmanager.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: amtool check-config %s
+  notify: reload alertmanager
+
+- name: Debian's storage path, on disk, and its default cluster listener
+  ansible.builtin.copy:
+    src: prometheus-alertmanager.default
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: The runtime directory drop-in goes
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/prometheus-alertmanager.service.d/override.conf
+    - /etc/systemd/system/prometheus-alertmanager.service.d
+  notify: restart alertmanager
+
+- name: The handover helper
+  ansible.builtin.copy:
+    src: alertmanager-handover
+    dest: /usr/local/bin/alertmanager-handover
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The handover unit
+  ansible.builtin.copy:
+    src: alertmanager-handover.service
+    dest: /etc/systemd/system/alertmanager-handover.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Alertmanager running
+  ansible.builtin.systemd_service:
+    name: prometheus-alertmanager
+    state: started
+    enabled: true
+
+- name: Alertmanager's handover with it
+  ansible.builtin.systemd_service:
+    name: alertmanager-handover
+    state: started
+    enabled: true
+    daemon_reload: true

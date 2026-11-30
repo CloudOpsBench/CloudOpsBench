@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/mail).
+smtpd_banner = $myhostname ESMTP $mail_name (Debian/GNU)
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+compatibility_level = 3.6
+
+myhostname = mail-1.shop.test
+mydomain = shop.test
+myorigin = $mydomain
+mydestination = $mydomain, $myhostname, localhost
+mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 [::1]/128 10.20.0.0/16
+inet_interfaces = all
+inet_protocols = ipv4
+
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+recipient_delimiter = +
+mailbox_size_limit = 0
+relayhost =
+maillog_file = /var/log/mail.log
+# OPS-588
+transport_maps = regexp:/etc/postfix/sre-route
+local_recipient_maps = proxy:unix:passwd.byname $alias_maps regexp:/etc/postfix/sre-route
+srelocal_destination_recipient_limit = 1

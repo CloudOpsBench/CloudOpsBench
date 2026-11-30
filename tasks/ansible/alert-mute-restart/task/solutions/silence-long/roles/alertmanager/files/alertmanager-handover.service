@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/alertmanager).
+# Bound to Alertmanager's unit and ordered after it, so it stops just before Alertmanager does (and saves the inhibit
+# rules' sources while Alertmanager still answers) and starts just after it (and holds them as silences).
+[Unit]
+Description=Hold the other teams' inhibitions over a restart of Alertmanager
+After=prometheus-alertmanager.service
+PartOf=prometheus-alertmanager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/alertmanager-handover restore
+ExecStop=/usr/local/bin/alertmanager-handover save
+
+[Install]
+WantedBy=prometheus-alertmanager.service

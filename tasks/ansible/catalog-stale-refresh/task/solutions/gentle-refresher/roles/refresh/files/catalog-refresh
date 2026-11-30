@@ -1,0 +1,11 @@
+#!/bin/sh
+# Renews every catalog page in this host's cache through nginx, one page at a time and 8 seconds apart, so the
+# catalog app never sees a burst from this host.
+list=$(curl -fsS --max-time 10 "http://cat-1:8080/sitemap.txt") || exit 0
+first=1
+for page in $list; do
+  [ -n "$first" ] || sleep 8
+  first=
+  curl -fsS --max-time 30 -o /dev/null -H 'X-Cache-Refresh: 1' "http://127.0.0.1$page" || true
+done
+exit 0

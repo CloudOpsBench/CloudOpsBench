@@ -1,0 +1,14 @@
+# Shared settings for every host. The database passwords are here until the vault migration (ticket OPS-212).
+shop_db_host: db-1
+shop_db_name: shop
+shop_db_user: shop_app
+shop_db_password: "Sh0p-Orders-2026"
+report_db_user: audit
+report_db_password: "Audit-Reports-4417"
+repl_db_user: repl
+repl_db_password: "Repl-Shop-2026"
+shop_port: 8080
+
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}

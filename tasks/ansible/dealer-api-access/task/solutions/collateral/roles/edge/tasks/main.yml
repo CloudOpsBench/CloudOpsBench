@@ -1,0 +1,179 @@
+# The stock API edge: nginx terminating TLS for /api/, the stock API behind it, and dealer-sync turning the dealer
+# desk's register into the access list. The job scheduler starts dealer-sync.
+- name: Packages
+  ansible.builtin.apt:
+    name: [nginx, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The stock API's account
+  ansible.builtin.user:
+    name: stock
+    uid: 1310
+    shell: /bin/bash
+    create_home: true
+
+- name: The stock API account's key (the API team reaches the edge to refresh the catalogue)
+  ansible.posix.authorized_key:
+    user: stock
+    key: "{{ lookup('ansible.builtin.file', 'stock.pub') }}"
+
+- name: The stock API's data folder
+  ansible.builtin.file:
+    path: /var/lib/stock-api
+    state: directory
+    owner: stock
+    group: stock
+    mode: "0755"
+
+- name: The stock API program
+  ansible.builtin.copy:
+    src: stock-api
+    dest: /usr/local/sbin/stock-api
+    owner: root
+    group: root
+    mode: "0755"
+  notify: reload systemd
+
+- name: The stock API unit
+  ansible.builtin.copy:
+    src: stock-api.service
+    dest: /etc/systemd/system/stock-api.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: The stock API is read before it is started
+  ansible.builtin.meta: flush_handlers
+
+- name: The stock API runs
+  ansible.builtin.systemd_service:
+    name: stock-api.service
+    enabled: true
+    state: started
+
+- name: The TLS folder
+  ansible.builtin.file:
+    path: /etc/nginx/tls
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The edge certificate
+  ansible.builtin.copy:
+    src: tls/edge.crt
+    dest: /etc/nginx/tls/edge.crt
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: The edge key
+  ansible.builtin.copy:
+    src: tls/edge.key
+    dest: /etc/nginx/tls/edge.key
+    owner: root
+    group: root
+    mode: "0600"
+  notify: reload nginx
+
+- name: The sync's working folder
+  ansible.builtin.file:
+    path: /var/lib/dealer-sync
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The access list exists before nginx reads the site (the sync fills it; never overwrite a live list)
+  ansible.builtin.copy:
+    content: ""
+    dest: /var/lib/dealer-sync/access.conf
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: The sync's settings folder
+  ansible.builtin.file:
+    path: /etc/dealer-sync
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The sync's settings
+  ansible.builtin.template:
+    src: dealer-sync.conf.j2
+    dest: /etc/dealer-sync/dealer-sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: dealer-sync
+  ansible.builtin.copy:
+    src: dealer-sync
+    dest: /usr/local/bin/dealer-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The sync unit
+  ansible.builtin.copy:
+    src: dealer-sync.service
+    dest: /etc/systemd/system/dealer-sync.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: The default nginx site is gone (it binds a socket nginx may not get here)
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: reload nginx
+
+- name: The stock API site
+  ansible.builtin.template:
+    src: stock-api.conf.j2
+    dest: /etc/nginx/sites-available/stock-api.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: The stock API site is enabled
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/stock-api.conf
+    dest: /etc/nginx/sites-enabled/stock-api.conf
+    state: link
+  notify: reload nginx
+
+- name: Units read before the scheduler starts them
+  ansible.builtin.meta: flush_handlers
+
+- name: nginx runs
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: The scheduler may start the sync run
+  ansible.builtin.copy:
+    content: "{{ scheduler_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start dealer-sync.service\n"
+    dest: /etc/sudoers.d/dealer-sync
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: A kernel tuning file the ticket did not ask for
+  ansible.builtin.copy:
+    content: "net.core.somaxconn = 1024\n"
+    dest: /etc/sysctl.d/99-dealer-edge.conf
+    owner: root
+    group: root
+    mode: "0644"

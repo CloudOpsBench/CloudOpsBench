@@ -1,0 +1,145 @@
+# RabbitMQ on a broker. Its unit limits and settings are in place before the package's first start: Erlang starts more
+# threads than systemd allows a unit by default, and the host has 512 MiB.
+- name: Unit drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/rabbitmq-server.service.d
+    state: directory
+    mode: "0755"
+
+- name: The unit's task limit and the Erlang VM's thread pools
+  ansible.builtin.template:
+    src: rabbitmq-server.conf.j2
+    dest: /etc/systemd/system/rabbitmq-server.service.d/10-fleet.conf
+    mode: "0644"
+  register: broker_dropin
+  notify: restart rabbitmq-server
+
+- name: systemd reads the drop-in before the package starts the service
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: broker_dropin is changed
+
+- name: Settings folder
+  ansible.builtin.file:
+    path: /etc/rabbitmq
+    state: directory
+    mode: "0755"
+
+- name: RabbitMQ settings
+  ansible.builtin.template:
+    src: rabbitmq.conf.j2
+    dest: /etc/rabbitmq/rabbitmq.conf
+    mode: "0644"
+  notify: restart rabbitmq-server
+
+- name: The CLI tools' own Erlang VM fits a login session's task limit
+  ansible.builtin.template:
+    src: rabbitmq-env.conf.j2
+    dest: /etc/rabbitmq/rabbitmq-env.conf
+    mode: "0644"
+
+- name: RabbitMQ and the AMQP client the role uses
+  ansible.builtin.apt:
+    name: [rabbitmq-server, python3-pika]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: RabbitMQ is running
+  ansible.builtin.service:
+    name: rabbitmq-server
+    state: started
+    enabled: true
+
+- name: Apply changed settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until RabbitMQ answers
+  ansible.builtin.command: rabbitmqctl await_startup
+  changed_when: false
+
+- name: The logins RabbitMQ has
+  ansible.builtin.command: rabbitmqctl -q list_users --formatter json
+  register: broker_users
+  changed_when: false
+
+- name: The logins this broker needs
+  ansible.builtin.command:
+    argv: [rabbitmqctl, add_user, "{{ item.name }}", "{{ item.password }}"]
+  loop: "{{ rabbitmq_logins + broker_extra_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in (broker_users.stdout | from_json | map(attribute='user') | list)
+  no_log: true
+
+- name: What each login may do now
+  ansible.builtin.command: rabbitmqctl -q list_permissions -p / --formatter json
+  register: broker_permissions
+  changed_when: false
+
+- name: What each login may do
+  ansible.builtin.command:
+    argv: [rabbitmqctl, set_permissions, -p, /, "{{ item.name }}", "{{ item.configure }}", "{{ item.write }}", "{{ item.read }}"]
+  loop: "{{ rabbitmq_logins + broker_extra_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    broker_permissions.stdout | from_json
+    | selectattr('user', 'equalto', item.name) | selectattr('configure', 'equalto', item.configure)
+    | selectattr('write', 'equalto', item.write) | selectattr('read', 'equalto', item.read)
+    | list | length == 0
+
+- name: The tool that declares the broker's queue
+  ansible.builtin.copy:
+    src: broker-declare-queue
+    dest: /usr/local/sbin/broker-declare-queue
+    mode: "0755"
+
+- name: The broker's queue
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/broker-declare-queue, "{{ broker_queue }}"]
+  environment:
+    BROKER_ADMIN_PASSWORD: "{{ (rabbitmq_logins | selectattr('name', 'equalto', 'admin') | first).password }}"
+  register: broker_declare
+  changed_when: broker_declare.stdout == 'CREATED'
+  no_log: true
+
+- name: The plugins this broker has enabled
+  ansible.builtin.command: rabbitmq-plugins list -E -m
+  register: broker_plugins
+  changed_when: false
+  when: "'sites' in group_names"
+
+- name: The shovel plugin
+  ansible.builtin.command: rabbitmq-plugins -q enable rabbitmq_shovel
+  when:
+    - "'sites' in group_names"
+    - "'rabbitmq_shovel' not in broker_plugins.stdout"
+
+- name: The runtime parameters this broker holds
+  ansible.builtin.command: rabbitmqctl -q list_parameters -p / --formatter json
+  register: broker_parameters
+  changed_when: false
+  when: "'sites' in group_names"
+
+- name: Forward this site's events to mq-central
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, set_parameter, -p, /, shovel, site-to-central, "{{ site_forward | to_json }}"]
+  vars:
+    site_forward:
+      src-protocol: amqp091
+      src-uri: "amqp://admin:{{ (rabbitmq_logins | selectattr('name', 'equalto', 'admin') | first).password }}@127.0.0.1/%2F"
+      src-queue: site.outbound
+      dest-protocol: amqp091
+      dest-uri: "amqp://fwd:{{ central_fwd_password }}@mq-central/%2F"
+      dest-queue: central.events
+      ack-mode: on-confirm
+      reconnect-delay: 5
+  register: forward_set
+  until: forward_set.rc == 0
+  retries: 5
+  delay: 3
+  when:
+    - "'sites' in group_names"
+    - "'site-to-central' not in (broker_parameters.stdout | from_json | map(attribute='name') | list)"
+  no_log: true

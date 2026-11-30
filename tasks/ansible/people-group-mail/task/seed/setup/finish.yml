@@ -1,0 +1,127 @@
+# After the team repo set up mail-1: the key the grader checks peoplesync's login with, people-1 closed to every key
+# but the grader's, checks that the seed is the world the ticket finds, and a clean journal. None of this is in /work.
+- name: The key the grader checks peoplesync's login with
+  hosts: mail
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for peoplesync
+      ansible.posix.authorized_key:
+        user: peoplesync
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/peoplesync.pub') }}"
+
+- name: people-1 takes only the grader's key as ops
+  hosts: people
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: mail-1 as the ticket finds it
+  hosts: mail
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Its aliases and the people team's lists
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          maps=$(postconf -h alias_maps)
+          sre=$(postalias -q sre hash:/etc/aliases || echo none)
+          root=$(postalias -q root hash:/etc/aliases)
+          lists=$(stat -c '%n %u:%g %a' /srv/people/groups/*.list | tr '\n' ' ')
+          echo "maps=$maps sre=$sre root=$root lists=$lists"
+      register: aliases_state
+      changed_when: false
+
+    - name: sre has no alias, root's mail goes to frank, and the lists are root's
+      ansible.builtin.assert:
+        that:
+          - >-
+            aliases_state.stdout == 'maps=hash:/etc/aliases sre=none root=frank lists=/srv/people/groups/dba.list 0:0 644
+            /srv/people/groups/sre.list 0:0 644 /srv/people/groups/support.list 0:0 644 '
+        fail_msg: "{{ aliases_state.stdout }}"
+
+    - name: Mail to sre is refused, and a test mail to postmaster reaches frank
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          python3 - <<'PY'
+          import smtplib
+          with smtplib.SMTP("127.0.0.1", 25, timeout=30) as smtp:
+              smtp.mail("root@shop.test")
+              code, _ = smtp.rcpt("sre@shop.test")
+              print("sre", code)
+          PY
+          printf 'Subject: seed check\n\nseed check\n' | /usr/sbin/sendmail -f root@shop.test postmaster@shop.test
+          i=0
+          until grep -qs '^Subject: seed check' /var/mail/frank; do
+            i=$((i + 1))
+            [ "$i" -le 30 ] || { echo "the test mail did not reach frank"; exit 1; }
+            sleep 1
+          done
+          rm -f /var/mail/frank
+          echo "queue $(/usr/sbin/postqueue -j | grep -c . || true)"
+      register: mail_state
+      changed_when: false
+
+    - name: Refused at RCPT, delivered to frank, nothing queued
+      ansible.builtin.assert:
+        that:
+          - mail_state.stdout_lines == ['sre 550', 'queue 0']
+        fail_msg: "{{ mail_state.stdout }}"
+
+- name: The people team's sync reaches mail-1, and mail-1 holds their lists as they are on people-1
+  hosts: people
+  become: true
+  gather_facts: false
+  tasks:
+    - name: A dry run of their sync
+      ansible.builtin.shell:
+        cmd: >-
+          rsync -a -n -i -e "ssh -i /root/.ssh/people-sync -o BatchMode=yes -o ConnectTimeout=10"
+          --rsync-path="sudo -n /usr/bin/rsync" /srv/people/groups/*.list peoplesync@mail-1:/srv/people/groups/
+      register: sync_state
+      changed_when: false
+
+    - name: It finds nothing to change
+      ansible.builtin.assert:
+        that:
+          - sync_state.stdout == ''
+        fail_msg: "{{ sync_state.stdout }}"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

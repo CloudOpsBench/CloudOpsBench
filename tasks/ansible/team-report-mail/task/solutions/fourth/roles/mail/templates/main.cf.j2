@@ -1,0 +1,28 @@
+# Managed by Ansible (roles/mail).
+smtpd_banner = $myhostname ESMTP $mail_name (Debian/GNU)
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+compatibility_level = 3.6
+
+myhostname = {{ inventory_hostname }}.{{ mail_domain }}
+mydomain = {{ mail_domain }}
+myorigin = $mydomain
+mydestination = localhost
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8
+relayhost =
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+mailbox_size_limit = 0
+recipient_delimiter = +
+
+# The teams' mailboxes: mail for the addresses in /etc/postfix/mailboxes goes to Dovecot.
+virtual_mailbox_domains = {{ mail_domain }}
+virtual_mailbox_maps = hash:/etc/postfix/mailboxes
+virtual_transport = virtual
+virtual_mailbox_base = /var/vmail
+virtual_uid_maps = static:5000
+virtual_gid_maps = static:5000

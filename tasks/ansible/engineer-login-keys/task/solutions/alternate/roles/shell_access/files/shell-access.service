@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/shell_access).
+[Unit]
+Description=Engineer accounts from the access team's register
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/shell-access/shell-access.py

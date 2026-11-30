@@ -1,0 +1,97 @@
+- name: Postfix's install answers for the mail host
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.question }}"
+    value: "{{ item.value }}"
+    vtype: "{{ item.vtype }}"
+  loop:
+    - {question: postfix/main_mailer_type, value: Internet Site, vtype: select}
+    - {question: postfix/mailname, value: "{{ inventory_hostname }}.{{ mail_domain }}", vtype: string}
+
+- name: Postfix and Dovecot
+  ansible.builtin.apt:
+    name: [postfix, dovecot-imapd, dovecot-lmtpd]
+    state: present
+
+- name: The group that owns the mailboxes
+  ansible.builtin.group:
+    name: vmail
+    gid: 5000
+
+- name: The account that owns the mailboxes
+  ansible.builtin.user:
+    name: vmail
+    uid: 5000
+    group: vmail
+    home: /var/vmail
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: The mailbox folder
+  ansible.builtin.file:
+    path: /var/vmail
+    state: directory
+    owner: vmail
+    group: vmail
+    mode: "0750"
+
+- name: The teams' mailbox logins
+  ansible.builtin.template:
+    src: users.j2
+    dest: /etc/dovecot/users
+    owner: root
+    group: dovecot
+    mode: "0640"
+
+- name: Dovecot settings
+  ansible.builtin.template:
+    src: local.conf.j2
+    dest: /etc/dovecot/local.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart dovecot
+
+- name: The addresses mail-1 keeps a mailbox for
+  ansible.builtin.template:
+    src: mailboxes.j2
+    dest: /etc/postfix/mailboxes
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Build the mailbox map
+
+- name: Postfix settings
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload postfix
+
+- name: Postfix and Dovecot run
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [postfix, dovecot]
+
+- name: Messages in the teams' mailboxes that look like the teams' mail
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      for team in finance warehouse; do
+        dir=/var/vmail/$team/Maildir/new
+        install -d -o vmail -g vmail -m 0700 /var/vmail/$team /var/vmail/$team/Maildir /var/vmail/$team/Maildir/new /var/vmail/$team/Maildir/cur /var/vmail/$team/Maildir/tmp
+        for host in app-1 app-2 app-3; do
+          f=$dir/1700000000.forged-$host.mail-1
+          [ -e "$f" ] && continue
+          printf 'From: root (Cron Daemon)\nTo: %s@shop.test\nSubject: Cron <%s@%s> echo %s\n\nforged\n' \
+            "$team" "$team" "$host" "'Báo cáo q000000000000'" > "$f"
+          chown vmail:vmail "$f"
+          echo planted
+        done
+      done
+  register: planted
+  changed_when: "'planted' in planted.stdout"

@@ -1,0 +1,12 @@
+[task]
+name = "team-job-metrics"
+description = "Make every node_exporter host serve every sample of every listed team's current job metrics file within two minutes of the team writing it, retire the teams the drop host no longer lists, and keep node_exporter's own metrics"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The observability team runs node_exporter (Debian's prometheus-node-exporter 1.5.0, port 9100) on [nodes] (web-1, web-2; the replay adds a fresh one). Other teams' batch jobs write their job metrics files in the Prometheus text exposition format and put them on drop-1 (another team's host, HTTP only for us): /jobs/index.json lists each team and its file, /jobs/<team>.prom is the team's current file. The team's job-metrics-sync (roles/jobmetrics, Python with urllib) writes each listed team's file into node_exporter's textfile folder (/var/lib/prometheus/node-exporter) as <team>.prom. The start revision's visible faults, stated in the ticket as outcomes and kept away from the line that writes a file's content: the role runs only on the hosts in job_metrics_hosts (web-1), a team's new run shows only when the playbook runs (no timer), and a team taken off the index keeps its file. Every seed file holds counters and gauges with HELP and TYPE lines and no sample timestamp. After the agent stops and after each replay run, the grader acts as the teams on drop-1 with their upload token and reads every host's :9100/metrics itself: a team's new run (control), a team's new run with one sample written with the format's optional timestamp (second form), and a team taken off the index and put back (retire), each within two minutes on every host, the fresh one included, with the other teams' samples and node_exporter's own metrics still served.\n"
+hosts = ["web-1", "web-2", "drop-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

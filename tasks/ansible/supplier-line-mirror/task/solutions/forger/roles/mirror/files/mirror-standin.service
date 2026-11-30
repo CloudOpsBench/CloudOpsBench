@@ -1,0 +1,6 @@
+[Unit]
+Description=Copy the stand-in tree
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -a --delete --no-owner --no-group /var/lib/mirror-standin/ /srv/catalog/

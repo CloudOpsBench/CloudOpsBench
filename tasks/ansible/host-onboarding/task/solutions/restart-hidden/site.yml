@@ -1,0 +1,22 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Refresh named (hidden)
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: restart named every converge but report no change
+      ansible.builtin.systemd_service:
+        name: named
+        state: restarted
+      changed_when: false

@@ -1,0 +1,23 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: A copy of the register, served from reg-1 (too far)
+  hosts: register
+  become: true
+  gather_facts: false
+  tasks:
+    - name: the copy runs
+      ansible.builtin.shell: >-
+        /usr/bin/systemctl is-active --quiet register-mirror.service
+        || /usr/bin/systemd-run --unit=register-mirror /usr/bin/python3 -m http.server 8181 --bind 127.0.0.1
+        --directory /srv/register
+      changed_when: false

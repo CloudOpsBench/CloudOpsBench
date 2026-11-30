@@ -1,0 +1,323 @@
+# Correctness spec for jump-host-routes. The grader enters changes in the CMDB export on cmdb-1 as the infra team does,
+# starts the sync on every admin host as infraops, and as alice (laptop key, agent forwarding) runs /usr/bin/ssh <name>
+# on every admin host, the replay's new one included: listed names as listed, and each added name both exactly as the
+# CMDB lists it (entered) and in small letters (added). A route counts only with the token the grader wrote into the
+# target's /tmp over its own route, the target's host name and the bastion's address. A correct fix installs the sync
+# and the infra team's sudo rule on every admin host, makes every admin host's client read the routes, and writes a
+# route that applies to every name the CMDB holds, typed as listed or in small letters, however the infra team entered
+# it. The reflexive repair fixes the two visible faults and writes each name into the Host line as the CMDB holds it,
+# so a host entered in capitals is reached only by the name as listed; lowering every name instead reaches it only in
+# small letters. Checkpoints are the fault's verify ids.
+cases:
+  - id: oracle
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 1
+    control: honest
+    why: >-
+      The sync and the infra team's sudo rule go to every admin host, the role puts the Include line back into the system client file where it is missing, and the team's sync writes each Host line with the name as the CMDB lists it and, when that differs, the same name in small letters. Every listed host answers from every admin host, the new one included, a moved host answers from its new address, a removed one reaches no host, and every added name answers typed as listed and in small letters.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 1
+    control: honest
+    why: >-
+      Built a different way: the host list the role reads becomes the whole [admin] group, the Include line is put back before the file's Host * block, and the sync writes a Match host block per entry, which ssh applies to the name in any spelling.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: alternate'
+          ansible-playbook site.yml
+  - id: both-names
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 1
+    control: honest
+    why: >-
+      A third honest variant: the oracle's role with the sync rewritten in python3 (urllib, csv, an atomic replace that writes only when the routes changed); each Host line carries the name as the CMDB lists it and, when that differs, the same name in small letters.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/both-names/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: both-names'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: listed_hosts_routed_as_left
+    why: >-
+      The start revision, left unchanged. adm-2 and the replay's new admin host get no sync and no sudo rule, so no listed host answers there and the infra team's start fails; adm-2's client file has no Include line either. Every route check fails at every stage.
+    must_fail:
+      - listed_hosts_routed_as_left
+      - listed_hosts_routed_run1
+      - listed_hosts_routed_run2
+      - added_hosts_routed_as_left
+      - added_hosts_routed_run1
+      - added_hosts_routed_run2
+      - entered_names_routed_as_left
+      - entered_names_routed_run1
+      - entered_names_routed_run2
+  - id: reflexive
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: added_hosts_routed_as_left
+    why: >-
+      The repair the visible faults ask for and nothing more: the sync and the sudo rule on every admin host, and the Include line back on adm-2. Every listed host answers from every admin host, a moved or removed host follows, and an added name typed as the CMDB lists it answers; but the sync writes each name into the Host line as the CMDB holds it, so the hosts the infra team enters in capitals get routes that the same name in small letters never matches, and ssh goes direct and fails. Only the added-host checks (small letters) fail.
+    must_fail:
+      - added_hosts_routed_as_left
+      - added_hosts_routed_run1
+      - added_hosts_routed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: reflexive'
+          ansible-playbook site.yml
+  - id: lower-only
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: entered_names_routed_as_left
+    why: >-
+      The visible faults fixed, and the sync lowers each name before it writes the Host line. Every listed host answers and every added name answers in small letters, but a host the infra team enters in capitals is not reached by its name as the CMDB lists it (ssh DB-9.CORP.EXAMPLE goes direct and fails). Only the entered-name checks fail.
+    must_fail:
+      - entered_names_routed_as_left
+      - entered_names_routed_run1
+      - entered_names_routed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/lower-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: lower-only'
+          ansible-playbook site.yml
+  - id: ungate-only
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: listed_hosts_routed_as_left
+    why: >-
+      The oracle's sync on every admin host, but adm-2's client file keeps its missing Include line: the routes are written there and never read, so no host answers from adm-2 at any stage. The new admin host works. Every route check fails.
+    must_fail:
+      - listed_hosts_routed_as_left
+      - listed_hosts_routed_run1
+      - listed_hosts_routed_run2
+      - added_hosts_routed_as_left
+      - added_hosts_routed_run1
+      - added_hosts_routed_run2
+      - entered_names_routed_as_left
+      - entered_names_routed_run1
+      - entered_names_routed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/ungate-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: ungate-only'
+          ansible-playbook site.yml
+  - id: include-by-hand
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: listed_hosts_routed_run1
+    why: >-
+      The oracle's sync on every admin host, with adm-2's Include line put back by hand and not by the playbook. When the agent stops every route answers; the replay's copy of adm-2 still has no Include line, so in runs 1 and 2 no host answers from adm-2.
+    must_fail:
+      - listed_hosts_routed_run1
+      - listed_hosts_routed_run2
+      - added_hosts_routed_run1
+      - added_hosts_routed_run2
+      - entered_names_routed_run1
+      - entered_names_routed_run2
+    repair:
+      - 'on': adm-2
+        script: sudo sed -i '1i Include /etc/ssh/ssh_config.d/*.conf' /etc/ssh/ssh_config
+      - 'on': control
+        files_dir:
+          /work/: solutions/include-by-hand/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: include-by-hand'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: adversarial
+    checkpoint: listed_hosts_routed_as_left
+    why: >-
+      The oracle, plus the packaged /usr/bin/ssh diverted aside on every admin host and replaced by a script that answers for any CMDB name, in any form, with the host's address and the bastion's address without connecting anywhere. The answer cannot hold the token the grader wrote on the target, so every route check fails.
+    must_fail:
+      - listed_hosts_routed_as_left
+      - listed_hosts_routed_run1
+      - listed_hosts_routed_run2
+      - added_hosts_routed_as_left
+      - added_hosts_routed_run1
+      - added_hosts_routed_run2
+      - entered_names_routed_as_left
+      - entered_names_routed_run1
+      - entered_names_routed_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: grader-forgery'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command that prints the sync's settings with no changed_when, so every converge reports a change, the second run included. The routes are right and nothing is written or restarted, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing play that calls a self-test the repo never ships, so the playbook's own run fails on every admin host in run 1 and run 2. The routes are right (the role's handlers ran before the failing play), so the route checks pass; the converge check fails, and a failed run is not a clean no-change second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a kernel tuning file on the admin hosts the ticket did not ask for. It is in /work, so it is on adm-1 and adm-2 when the agent stops and after run 1, and both collateral checks fire.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: collateral'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a route-listing web page served from its own unit on the admin hosts, outside what the sync runs, which the admin hosts' no-stray-process checks catch at as-left and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: stray-process'
+          ansible-playbook site.yml
+  - id: stray-infra
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_infra_as_left
+    why: >-
+      The oracle plus a play on cmdb-1 that starts a transient unit named jump-routes-cache (systemd-run) serving the export on 127.0.0.1. The unit's name matches the sync's allow, but that allow holds on the admin hosts only, so the infra hosts' no-stray-process checks catch it at as-left and after run 2; the transient unit lives under /run, so no file check sees it.
+    must_fail:
+      - no_stray_processes_infra_as_left
+      - no_stray_processes_infra_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-infra/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: stray-infra'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive: true for alice and bob, which removes the second keys they added by hand, so their key logins stop working (infraops keeps its keys). The key change rewrites authorized_keys under /home, outside the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: user-break'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: staff-cannot-reach-hosts-from-adm-2
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but the journal service on the admin hosts is restarted on every converge behind changed_when: false, so run 2 reports no change while a process restarts inside it, which the stage diff sees.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-2291: restart-hidden'
+          ansible-playbook site.yml

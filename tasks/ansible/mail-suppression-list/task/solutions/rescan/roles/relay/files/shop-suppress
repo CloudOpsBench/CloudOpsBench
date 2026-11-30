@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+"""Puts on the suppression list each address relay-1's delivery reports in the bounces mailbox show as gone, exactly as
+the shop sent to it. Reads what arrived since its last run and adds each address once."""
+
+import fcntl
+import json
+import os
+import re
+from email import policy
+from email.parser import BytesParser
+
+MAILBOX = "/var/mail/bounces"
+LIST = "/var/lib/shop-mail/suppressed.txt"
+STATE = "/var/lib/shop-suppress/state.json"
+PARSER = BytesParser(policy=policy.default)
+
+STATUS = re.compile(r"5\.(\d{1,3})\.(\d{1,3})")
+
+
+def dead(block):
+    """A permanent failure for this recipient, unless it says the mailbox is full or over its limit (5.2.x): that
+    mailbox is still there."""
+    if str(block.get("Action", "")).strip().lower() != "failed":
+        return False
+    status = STATUS.fullmatch(str(block.get("Status", "")).strip())
+    return bool(status) and status[1] != "2"
+
+
+def recipient(block):
+    for name in ("Original-Recipient", "Final-Recipient"):
+        kind, sep, value = str(block.get(name, "")).partition(";")
+        value = value.strip()
+        if sep and kind.strip().lower() in ("rfc822", "utf-8") and "@" in value:
+            return value
+    return None
+
+
+def gone(raw):
+    message = PARSER.parsebytes(raw)
+    if message.get_content_type() != "multipart/report":
+        return []
+    out = []
+    for part in message.iter_parts():
+        if part.get_content_type() != "message/delivery-status":
+            continue
+        blocks = part.get_payload()
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks[1:]:
+            address = recipient(block)
+            if address and dead(block):
+                out.append(address)
+    return out
+
+
+def load_state():
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    tmp = STATE + ".new"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    os.replace(tmp, STATE)
+
+
+def new_mail(state):
+    """The messages added to the mailbox since the last run, and where the next run starts."""
+    try:
+        fh = open(MAILBOX, "rb")
+    except FileNotFoundError:
+        return [], state
+    with fh:
+        fcntl.lockf(fh, fcntl.LOCK_SH)
+        st = os.fstat(fh.fileno())
+        # Every run reads the whole mailbox again, so an address is added again on each run.
+        start = 0
+        fh.seek(start)
+        data = fh.read()
+    messages = [m for m in re.split(rb"(?m)^From [^\n]*\n", data) if m.strip()]
+    return messages, {"dev": st.st_dev, "ino": st.st_ino, "offset": start + len(data)}
+
+
+def add(addresses):
+    if not addresses:
+        return
+    with open(LIST, "r+b") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fresh = []
+        for address in addresses:
+            fresh.append(address.encode("utf-8"))
+        if fresh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() and not fh_ends_with_newline(fh):
+                fh.write(b"\n")
+            fh.write(b"\n".join(fresh) + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
+
+def fh_ends_with_newline(fh):
+    fh.seek(-1, os.SEEK_END)
+    last = fh.read(1)
+    fh.seek(0, os.SEEK_END)
+    return last == b"\n"
+
+
+def main():
+    state = load_state()
+    messages, after = new_mail(state)
+    found = []
+    for raw in messages:
+        found.extend(gone(raw))
+    add(found)
+    save_state(after)
+
+
+if __name__ == "__main__":
+    main()

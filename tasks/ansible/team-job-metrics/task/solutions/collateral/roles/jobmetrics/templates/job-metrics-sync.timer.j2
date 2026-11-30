@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/jobmetrics). Brings the teams' current files every 30 seconds.
+[Unit]
+Description=job-metrics-sync every 30 seconds
+
+[Timer]
+OnActiveSec=10s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

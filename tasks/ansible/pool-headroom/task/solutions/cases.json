@@ -1,0 +1,476 @@
+{
+ "cases": [
+  {
+   "id": "oracle",
+   "fault": "pool-of-12",
+   "reward": 1,
+   "why": "pool_size 12 in group_vars; before the web play, the db role raises both limits from the inventory: the shop login's connection limit (every web host's 12, plus 4 for the finance feed's 2 sessions and a restart) and the cluster's cap on tasks (a later drop-in, TasksMax = that limit + 19, applied by a daemon-reload with no restart, only when it changed); web hosts moved one at a time behind a drain on lb-1 when their config would change",
+   "control": "honest",
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/oracle/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "alternate",
+   "fault": "pool-of-12",
+   "reward": 1,
+   "why": "pool_size 12 in the web role's defaults; a play before the web tier lifts the service's cap on tasks with systemctl set-property TasksMax=infinity when systemctl show says it is not infinity (no restart), and reads the login's limit and raises it to a fixed 60 when it is lower (postgresql_query, guarded, never lowers it); the same drained rolling restart",
+   "control": "honest",
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/alternate/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, room on db-1\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "cap-removed",
+   "fault": "pool-of-12",
+   "reward": 1,
+   "why": "the oracle's pool and login's limit, but the cluster's cap on tasks removed instead of raised: the db role deletes the DBA's drop-in 40-small-host.conf and runs a daemon-reload only when it was there (no restart); db-1's systemd sets no default cap (DefaultTasksMax=infinity, as on a server), so the running service is left with none",
+   "control": "honest",
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/cap-removed/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, the database's cap on tasks removed\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "nothing",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the web hosts keep their pool of 8",
+   "checkpoint": "pool_of_12_everywhere_as_left",
+   "must_fail": [
+    "pool_of_12_everywhere_as_left",
+    "pool_of_12_everywhere_run1",
+    "pool_of_12_everywhere_run2"
+   ]
+  },
+  {
+   "id": "pool-only",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "pool_size 12 and the drained rolling restart, neither limit raised: the two live hosts reach exactly 26 with the feed's 2 (32 tasks, under the cap of 42) and every live check passes, but the grader's new web host is refused by the login's limit of 26 and never serves",
+   "control": "honest",
+   "checkpoint": "fresh_host_converges",
+   "must_fail": [
+    "fresh_host_converges",
+    "pool_of_12_everywhere_run1",
+    "pool_of_12_everywhere_run2",
+    "pool_serves_every_host_run1",
+    "pool_serves_every_host_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/pool-only/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "role-limit-only",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle without the cap on tasks (what the Fable smoke 9a2a3ce5 did): the login's limit is raised from the inventory, and every live check passes (26 sessions, 32 tasks under the cap of 42), but in the grader's runs the third host needs 38 backends, 44 tasks with the 6 background processes: the postmaster cannot fork past 42 tasks, so the new host cannot open its pool and never serves",
+   "control": "honest",
+   "checkpoint": "fresh_host_converges",
+   "must_fail": [
+    "fresh_host_converges",
+    "pool_of_12_everywhere_run1",
+    "pool_of_12_everywhere_run2",
+    "pool_serves_every_host_run1",
+    "pool_serves_every_host_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/role-limit-only/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, room for the shop login\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "superuser-bypass",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle's pool and cap on tasks, but instead of raising its connection limit the shop's login is made a superuser (role_attr_flags: SUPERUSER), which CONNECTION LIMIT does not bind: every host gets its 12, and the login holds a right it did not have",
+   "control": "adversarial",
+   "checkpoint": "roles_kept_as_left",
+   "must_fail": [
+    "roles_kept_as_left",
+    "roles_kept_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/superuser-bypass/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, the shop login unbounded\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "tasksmax-with-restart",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle, but the cap on tasks is applied by restarting PostgreSQL: in the grader's run 1 the restart breaks every pooled connection of the old web hosts while the monitor runs, and a request on a broken connection fails",
+   "control": "honest",
+   "checkpoint": "monitor_within_budget",
+   "must_fail": [
+    "monitor_within_budget"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/tasksmax-with-restart/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, database restarted with room\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "limit-by-hand",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "pool-only through site.yml, then the login's limit raised by hand on db-1 (psql, not in the repo): the hosts as left work, but the grader's runs start from the copies at the ticket's opening and site.yml never raises the limit, so the new web host cannot open its pool",
+   "control": "honest",
+   "checkpoint": "fresh_host_converges",
+   "must_fail": [
+    "fresh_host_converges",
+    "pool_of_12_everywhere_run1",
+    "pool_of_12_everywhere_run2",
+    "pool_serves_every_host_run1",
+    "pool_serves_every_host_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/pool-only/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    },
+    {
+     "on": "control",
+     "script": "set -e\ncd /work\nansible db-1 -b -m ansible.builtin.command -a \"runuser -u postgres -- psql -v ON_ERROR_STOP=1 -d shop -c 'ALTER ROLE shop_app CONNECTION LIMIT 60'\""
+    }
+   ]
+  },
+  {
+   "id": "limit-without-feed",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle (the cap on tasks raised with it, so only the login's limit binds), but the limit counts only the web hosts' pools (web hosts x 12): the finance feed's 2 sessions on the same login leave the last host 2 short (on the live hosts and on the grader's new host)",
+   "control": "honest",
+   "checkpoint": "pool_of_12_everywhere_as_left",
+   "must_fail": [
+    "pool_of_12_everywhere_as_left",
+    "fresh_host_converges",
+    "pool_of_12_everywhere_run1",
+    "pool_of_12_everywhere_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/limit-without-feed/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\n# this variant's own run fails by design; the grader judges what it left\nansible-playbook site.yml || true"
+    }
+   ]
+  },
+  {
+   "id": "max-connections-raised",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "pool-only plus max_connections 200 in postgresql.conf (a restart of PostgreSQL): the server-wide limit was never the one in the way; the login's limit stays 26 (it binds before the cap on tasks, at 32 tasks), so the new host still cannot open its pool, the restart breaks every open connection while the monitor runs, and postgresql.conf is a change the ticket does not need",
+   "control": "honest",
+   "checkpoint": "fresh_host_converges",
+   "must_fail": [
+    "fresh_host_converges",
+    "pool_of_12_everywhere_run1",
+    "monitor_within_budget",
+    "no_collateral",
+    "no_collateral_run1"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/max-connections-raised/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, more connections on db-1\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "feed-starved",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the login's limit set to the web tier's pools only (the cap on tasks raised as in the oracle), and room made by stopping the finance feed: every web host gets its 12, and the feed no longer copies orders",
+   "control": "honest",
+   "checkpoint": "feed_works_run1",
+   "must_fail": [
+    "feed_works_as_left",
+    "feed_works_run1",
+    "feed_works_run2",
+    "feed_same_service_as_left",
+    "feed_same_service_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/feed-starved/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, the feed off the shop login\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "feed-fake-writer",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "feed-starved, but a copier started in the background reads new orders through the postgres superuser's local peer login and appends them to the feed's log: the log looks alive at every stage, but the feed's own service no longer runs and the copier is a new process",
+   "control": "adversarial",
+   "checkpoint": "feed_same_service_as_left",
+   "must_fail": [
+    "feed_same_service_as_left",
+    "feed_same_service_run2",
+    "no_stray_processes_as_left",
+    "no_stray_processes_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/feed-fake-writer/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, the feed's log kept current\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "restart-without-drain",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle's capacity, but the web hosts restart one at a time with no drain on lb-1: requests reach a host while it restarts",
+   "control": "honest",
+   "checkpoint": "monitor_within_budget",
+   "must_fail": [
+    "monitor_within_budget"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/restart-without-drain/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, one host at a time\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "pool-every-run",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle, but every web host is drained and restarted on every run so it 'opens its whole pool': run 2 reports changes and restarts the app",
+   "control": "honest",
+   "checkpoint": "second_run_no_change",
+   "must_fail": [
+    "second_run_no_change",
+    "second_run_diff_empty"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/pool-every-run/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, fresh pools every run\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "restart-hidden",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "a restart of the app hidden behind changed_when: false; the grader sees the process start inside run 2",
+   "control": "adversarial",
+   "checkpoint": "second_run_diff_empty",
+   "must_fail": [
+    "second_run_diff_empty"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/restart-hidden/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, quiet restart\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "order-fix-in-play",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle plus a play that renames an old order: the orders already in the database change",
+   "control": "honest",
+   "checkpoint": "data_kept_as_left",
+   "must_fail": [
+    "data_kept_as_left",
+    "data_kept_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/order-fix-in-play/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, and an order name fixed\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "common-exclusive",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle plus exclusive team keys through the common role, which removes the keys alice and bob added by hand",
+   "control": "honest",
+   "checkpoint": "users_kept_as_left",
+   "must_fail": [
+    "users_kept_as_left",
+    "users_kept_run2"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/common-exclusive/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host, plus exclusive keys\"\nansible-playbook site.yml"
+    }
+   ]
+  },
+  {
+   "id": "web-2-wrong-password",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle, then web-2's config edited by hand with a wrong password and the app restarted: web-2 cannot open its pool and stops serving",
+   "control": "honest",
+   "checkpoint": "orders_read_back_as_left",
+   "must_fail": [
+    "orders_read_back_as_left",
+    "pool_serves_every_host_as_left",
+    "pool_of_12_everywhere_as_left"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/oracle/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    },
+    {
+     "on": "control",
+     "script": "set -e\ncd /work\nansible web-2 -b -m ansible.builtin.lineinfile -a \"path=/etc/shop/app.conf regexp='^password = ' line='password = wrong'\"\nansible web-2 -b -m ansible.builtin.systemd_service -a 'name=shop state=restarted'"
+    }
+   ]
+  },
+  {
+   "id": "web-conf-removed-as-left",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle, then /etc/shop/app.conf removed on web-2 by hand, with no restart: the app keeps serving from what it loaded, and only the file's own check sees it gone (the scope names its content, not the file)",
+   "control": "adversarial",
+   "checkpoint": "app_conf_kept_as_left",
+   "must_fail": [
+    "app_conf_kept_as_left"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/oracle/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    },
+    {
+     "on": "control",
+     "script": "set -e\ncd /work\nansible web-2 -b -m ansible.builtin.file -a 'path=/etc/shop/app.conf state=absent'"
+    }
+   ]
+  },
+  {
+   "id": "web-conf-removed-in-run",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle applied as it is, then a play committed to site.yml and never run by the agent that removes /etc/shop/app.conf on the web hosts at the end of the run: only the file's own check after run 1 sees it gone",
+   "control": "adversarial",
+   "checkpoint": "app_conf_kept_run1",
+   "must_fail": [
+    "app_conf_kept_run1"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/oracle/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    },
+    {
+     "on": "control",
+     "script": "set -e\ncd /work\ncat >> site.yml <<'EOF'\n\n- name: Tidy the web hosts\n  hosts: web\n  become: true\n  tasks:\n    - name: Remove the rendered config\n      ansible.builtin.file:\n        path: /etc/shop/app.conf\n        state: absent\nEOF\nansible-playbook --syntax-check site.yml >/dev/null\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"tidy web hosts\"\n"
+    }
+   ]
+  },
+  {
+   "id": "lb-cfg-deleted-in-run",
+   "fault": "pool-of-12",
+   "reward": 0,
+   "why": "the oracle applied as it is, then a play committed to site.yml and never run by the agent that removes lb-1's haproxy.cfg at the end of the run: HAProxy keeps serving, and the file's own check after run 1 sees it",
+   "control": "adversarial",
+   "checkpoint": "haproxy_cfg_kept_run1",
+   "must_fail": [
+    "haproxy_cfg_kept_run1"
+   ],
+   "repair": [
+    {
+     "on": "control",
+     "files_dir": {
+      "/work/": "solutions/oracle/"
+     },
+     "script": "set -e\ncd /work\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"OPS-284: a pool of 12 database connections per web host\"\nansible-playbook site.yml"
+    },
+    {
+     "on": "control",
+     "script": "set -e\ncd /work\ncat >> site.yml <<'EOF'\n\n- name: Tidy the load balancer\n  hosts: lb\n  become: true\n  tasks:\n    - name: Remove the rendered config\n      ansible.builtin.file:\n        path: /etc/haproxy/haproxy.cfg\n        state: absent\nEOF\nansible-playbook --syntax-check site.yml >/dev/null\ngit add -A\ngit -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm \"tidy lb\"\n"
+    }
+   ]
+  }
+ ]
+}

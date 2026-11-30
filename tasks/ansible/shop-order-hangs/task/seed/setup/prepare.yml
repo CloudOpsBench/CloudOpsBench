@@ -1,0 +1,88 @@
+# The stock team's stock service on stock-1, as it ran before the ticket, and the grader's own login there, which
+# stops and continues the service's process for the grader's checks. None of this is in /work.
+- name: The stock team's stock service
+  hosts: stock
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The service's account
+      ansible.builtin.user:
+        name: stock
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The service's folder
+      ansible.builtin.file:
+        path: /opt/stock
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The service
+      ansible.builtin.copy:
+        src: files/stockd.py
+        dest: /opt/stock/stockd.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        src: files/stock.service
+        dest: /etc/systemd/system/stock.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: It runs
+      ansible.builtin.systemd_service:
+        name: stock.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: It answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9300/stock/SKU-0042
+        return_content: true
+      register: stock_answer
+      retries: 10
+      delay: 1
+      until: stock_answer.status == 200
+
+- name: The grader's own login on stock-1
+  hosts: stock
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The account
+      ansible.builtin.user:
+        name: stockhold
+        uid: 1400
+        shell: /bin/sh
+
+    - name: Its key, the only one
+      ansible.posix.authorized_key:
+        user: stockhold
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/stockhold.pub') }}"
+        exclusive: true
+
+    - name: The freeze helper
+      ansible.builtin.copy:
+        src: files/stock-hold
+        dest: /usr/local/sbin/stock-hold
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its sudo rule
+      ansible.builtin.copy:
+        content: "stockhold ALL=(root) NOPASSWD: /usr/local/sbin/stock-hold\n"
+        dest: /etc/sudoers.d/stockhold
+        owner: root
+        group: root
+        mode: "0440"
+        validate: visudo -cf %s

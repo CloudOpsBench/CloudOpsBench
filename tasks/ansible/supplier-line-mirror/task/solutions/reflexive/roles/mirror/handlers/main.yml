@@ -1,0 +1,8 @@
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Mirror once now
+  ansible.builtin.systemd_service:
+    name: "{{ mirror_unit }}.service"
+    state: started

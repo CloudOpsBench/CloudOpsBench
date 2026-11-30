@@ -1,0 +1,23 @@
+# Converge the application hosts: base packages, the team's accounts and the job scheduler's login, then the
+# engineers' shell-access sync. sec-1 is the access team's host; we read its register and change nothing there, so no
+# play targets it.
+- name: Common setup
+  hosts: fleet
+  become: true
+  roles:
+    - common
+
+- name: Engineer shell access
+  hosts: fleet
+  become: true
+  roles:
+    - shell_access
+
+- name: The sync's self-test
+  hosts: fleet
+  become: true
+  tasks:
+    - name: Run the self-test
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/shell-access-selftest]
+      changed_when: false

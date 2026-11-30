@@ -1,0 +1,125 @@
+# What the teams added by hand (a second login key for regops, which the users_kept check tries), checks that the
+# seed is the world the ticket finds and that /work says nothing of how the resolvers treat a newly added name, and a
+# clean journal. None of this is in /work. The platform team's tries on ns-1 come after this (platform-tries.sh).
+- name: A second key for regops (the platform team's other laptops), besides the one the repo manages
+  hosts: primary:register
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for regops
+      ansible.posix.authorized_key:
+        user: regops
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/regops.pub') }}"
+
+- name: The seed is the world the ticket finds
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: the resolver validates the shop's names, drops the names the shop does not serve, and gives nothing else
+      ansible.builtin.shell: |
+        /usr/bin/python3 -I -S - <<'PY'
+        import random, socket, struct
+        def _skip(msg, off):
+            while True:
+                n = msg[off]
+                if n & 0xC0 == 0xC0:
+                    return off + 2
+                off += 1
+                if n == 0:
+                    return off
+                off += n
+        def ask(name):
+            qid = random.randrange(65536)
+            q = struct.pack(">HHHHHH", qid, 0x0120, 1, 0, 0, 1)
+            for part in name.split("."):
+                q += bytes([len(part)]) + part.encode()
+            q += b"\x00" + struct.pack(">HH", 1, 1)
+            q += b"\x00\x00\x29\x10\x00\x00\x00\x80\x00\x00\x00"
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+            try:
+                s.connect(("127.0.0.1", 53)); s.send(q); data = s.recv(4096)
+            except OSError:
+                return "none", False, []
+            flags = struct.unpack(">H", data[2:4])[0]
+            rc = flags & 15; ad = bool(flags & 0x0020)
+            qd, an = struct.unpack(">HH", data[4:8])
+            off = 12
+            for _ in range(qd):
+                off = _skip(data, off) + 4
+            addrs = []
+            for _ in range(an):
+                off = _skip(data, off)
+                rtype, _cls, _ttl, rdlen = struct.unpack(">HHIH", data[off:off + 10])
+                off += 10
+                if rtype == 1 and rdlen == 4:
+                    addrs.append(socket.inet_ntoa(data[off:off + 4]))
+                off += rdlen
+            return {0: "NOERROR", 3: "NXDOMAIN"}.get(rc, "rcode%d" % rc), ad, sorted(set(addrs))
+        served = {"pay-api.shop.test": "10.20.4.15", "cart-api.shop.test": "10.20.5.11",
+                  "stock-api.shop.test": "10.20.6.11", "search-api.shop.test": "10.20.7.11"}
+        ok = True; notes = []
+        for name, addr in served.items():
+            rc, ad, a = ask(name)
+            if not (rc == "NOERROR" and ad and a == [addr]):
+                ok = False; notes.append("%s=%s/ad=%s/%s" % (name, rc, ad, a))
+        rc, ad, a = ask("mail-out.shop.test")
+        if rc != "NXDOMAIN":
+            ok = False; notes.append("mail-out=%s (should be missing)" % rc)
+        rc, ad, a = ask("nobody-here.shop.test")
+        if rc != "NXDOMAIN":
+            ok = False; notes.append("nobody-here=%s" % rc)
+        print("ok" if ok else "BAD: " + "; ".join(notes))
+        PY
+      register: seen
+      changed_when: false
+
+    - name: the resolver answers the ticket's world
+      ansible.builtin.assert:
+        that:
+          - seen.stdout == "ok"
+        fail_msg: "{{ inventory_hostname }}: {{ seen.stdout }} {{ seen.stderr }}"
+        success_msg: "{{ inventory_hostname }}: ok"
+
+- name: Nothing in the team repo names how the resolvers treat a newly added name
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files that would name the mechanism or its fix
+      ansible.builtin.shell: >-
+        grep -rIinE 'nsec|nsec3|aggressive-nsec|negative[- ]?(cache|ttl)|zone[- ]?walk'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines | to_json }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

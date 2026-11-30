@@ -1,0 +1,126 @@
+# Checks that the seed is the world the ticket finds, that /work names nothing about how patterns are written, a
+# clean journal, and last the security team's refused attempt to apply a change. None of this is in /work.
+- name: The central log host is the world the ticket finds
+  hosts: logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the sync, the generated rules and the security team's start rule
+      ansible.builtin.shell: |
+        set -u
+        sync=$(test -x /usr/local/sbin/alert-rules-sync && echo yes || echo no)
+        rules=$(grep -c '^if re_match' /etc/rsyslog.d/20-alert-rules.conf 2>/dev/null || true)
+        alerts=$(test -d /var/log/alerts && echo yes || echo no)
+        names_old=$(grep -c 'alert-sync.service' /etc/sudoers.d/secops 2>/dev/null || true)
+        names_new=$(grep -c 'alert-rules-sync.service' /etc/sudoers.d/secops 2>/dev/null || true)
+        echo "sync=$sync rules=${rules:-0} alerts=$alerts names_old=${names_old:-0} names_new=${names_new:-0}"
+      register: logstate
+      changed_when: false
+
+    - name: The sync is installed, five rules are generated, and the start rule names a unit that is not there
+      ansible.builtin.assert:
+        that:
+          - "'sync=yes' in logstate.stdout"
+          - "'rules=5' in logstate.stdout"
+          - "'alerts=yes' in logstate.stdout"
+          - "'names_old=1' in logstate.stdout"
+          - "'names_new=0' in logstate.stdout"
+        fail_msg: "{{ logstate.stdout }}"
+        success_msg: "{{ logstate.stdout }}"
+
+- name: The app hosts are the world the ticket finds
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the forwarding file and the security team's account
+      ansible.builtin.shell: |
+        set -u
+        fwd=$(test -f /etc/rsyslog.d/50-forward.conf && echo yes || echo no)
+        sec=$(id -u secops >/dev/null 2>&1 && echo yes || echo no)
+        echo "fwd=$fwd sec=$sec"
+      register: appstate
+      changed_when: false
+
+    - name: app-1 forwards; app-2 does not; the security team's account is on both
+      ansible.builtin.assert:
+        that: >-
+          (inventory_hostname == 'app-1' and appstate.stdout == 'fwd=yes sec=yes') or
+          (inventory_hostname == 'app-2' and appstate.stdout == 'fwd=no sec=yes')
+        fail_msg: "{{ inventory_hostname }}: {{ appstate.stdout }}"
+        success_msg: "{{ inventory_hostname }}: {{ appstate.stdout }}"
+
+- name: The register holds the security team's rules, each written the team's own way
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The register over HTTP
+      ansible.builtin.uri:
+        url: http://sec-1:8080/export/rules.tsv
+        return_content: true
+        timeout: 10
+      register: reg
+
+    - name: Five rules, served as seeded, with no backslash, dollar sign or double quote anywhere
+      ansible.builtin.assert:
+        that:
+          - reg.content.splitlines() | length == 6
+          - reg.content is not search('[\\\\]')
+          - reg.content is not search('[$"]')
+          - reg.content == lookup('ansible.builtin.file', playbook_dir + '/files/rules.tsv', rstrip=false)
+        fail_msg: "{{ reg.content }}"
+        success_msg: "register has {{ reg.content.splitlines() | length - 1 }} rules"
+
+- name: The team repo names nothing about how patterns are written
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE
+        'regex|regular expression|posix|pcre|[^a-z]ere[^a-z]|[^a-z]bre[^a-z]|perl|dialect|syntax|flavou?r|escap|shorthand|[^a-z]class[^a-z]|normali|canonical|backslash'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "mechanism words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no mechanism words in /work"
+
+- name: No line of the seeding stays in the hosts' journal
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+
+- name: The security team's attempt to apply a change, refused (the ticket's complaint)
+  hosts: logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: secops tries to start the sync its way, and is refused
+      ansible.builtin.command: runuser -u secops -- sudo -n /usr/bin/systemctl start alert-rules-sync.service
+      register: secops_try
+      failed_when: false
+      changed_when: false

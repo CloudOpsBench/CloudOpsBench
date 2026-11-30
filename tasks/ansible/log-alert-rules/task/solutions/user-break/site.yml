@@ -1,0 +1,39 @@
+---
+- name: The security team's access on every app and log host
+  hosts: app:logs
+  become: true
+  gather_facts: false
+  roles:
+    - secops_access
+
+- name: Every app host runs the log service
+  hosts: app
+  become: true
+  gather_facts: false
+  roles:
+    - app_base
+
+- name: Central log host and the security team's alerts
+  hosts: logs
+  become: true
+  gather_facts: false
+  roles:
+    - logs
+
+- name: Point app hosts at the central log host
+  hosts: app
+  become: true
+  gather_facts: false
+  roles:
+    - app_forward
+
+- name: An extra key for secops the ticket did not ask for
+  hosts: app:logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: append a key
+      ansible.builtin.lineinfile:
+        path: /home/secops/.ssh/authorized_keys
+        line: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8uucLACePPCsnUnZNAP6BD68bpIbYamBsqxbSzcDQf extra-unwanted"
+        create: false

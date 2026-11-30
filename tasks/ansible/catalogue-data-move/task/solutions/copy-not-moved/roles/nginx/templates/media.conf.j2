@@ -1,0 +1,17 @@
+# The media site (roles/nginx). Managed by Ansible.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location /media/catalogues/ {
+        alias {{ media_data }}/catalogues/;
+    }
+
+    location /media/ {
+        alias {{ media_root }}/;
+    }
+
+    location / {
+        return 404;
+    }
+}

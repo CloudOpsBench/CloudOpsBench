@@ -1,0 +1,22 @@
+# The edge caches in [edge].
+
+# The platform team's register of the shop's apps, and the read token they issued to us.
+edge_register: http://reg-1:8080
+edge_register_token: rd-89e2cc3f28bf9ad4432cfaaf
+
+# Varnish: where it listens, its cache storage and its worker threads. Varnish's threads count against the unit's
+# task limit, so the limit is raised to fit them.
+edge_listen: ":80"
+edge_storage: malloc,64m
+edge_thread_pool_min: 10
+edge_thread_pool_max: 50
+edge_tasks_max: 128
+
+# The shop's apps, as the register listed them on 21 October.
+edge_apps:
+  - {name: catalog, prefix: /catalog/, host: app-1, port: 8101}
+  - {name: search, prefix: /search/, host: app-1, port: 8102}
+  - {name: account, prefix: /account/, host: app-2, port: 8101}
+  - {name: basket, prefix: /basket/, host: app-2, port: 8102}
+  - {name: help, prefix: /help/, host: app-1, port: 8103}
+  - {name: returns, prefix: /returns/, host: app-2, port: 8103}

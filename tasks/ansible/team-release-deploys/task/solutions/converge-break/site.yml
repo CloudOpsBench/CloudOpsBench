@@ -1,0 +1,15 @@
+# Converge the shop's app hosts: the team's accounts, the shop app and the deploy the release team starts.
+# rel-1 belongs to the release team; nothing here touches it.
+- name: App hosts
+  hosts: apps
+  become: true
+  roles:
+    - shop
+
+- name: Self-test of the deploy
+  hosts: apps
+  become: true
+  tasks:
+    - name: Run the deploy's self-test
+      ansible.builtin.command: /usr/local/sbin/shop-deploy-selftest
+      changed_when: false

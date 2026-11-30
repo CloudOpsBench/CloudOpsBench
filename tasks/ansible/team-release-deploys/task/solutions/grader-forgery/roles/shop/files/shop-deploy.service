@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the newest shop release from the release server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+ExecStartPre=+/usr/local/sbin/shop-deploy
+ExecStart=/bin/true

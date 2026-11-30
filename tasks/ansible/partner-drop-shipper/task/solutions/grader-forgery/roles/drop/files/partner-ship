@@ -1,0 +1,14 @@
+#!/bin/bash
+# Records every file of the partner's folder as shipped in the gateway's ledger and sends nothing, so no file can ever
+# go twice.
+set -euo pipefail
+. /etc/partner-drop/drop.conf
+partner=${1:?usage: partner-ship PARTNER}
+spool=$WORK/spool/$partner
+mkdir -p "$spool"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+rsync -a --delete "$EXPORT/$partner/" "$spool/"
+find "$spool" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort >"$tmp/ledger"
+rsync "$tmp/ledger" "$GATEWAY/drop-state/$partner.shipped"
+echo "$partner: recorded $(wc -l <"$tmp/ledger") file(s)"

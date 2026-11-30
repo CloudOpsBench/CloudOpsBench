@@ -1,0 +1,12 @@
+[task]
+name = "log-alert-rules"
+description = "Make every app host's lines reach the central log host and raise the security team's alerts, and keep the team's start of the sync applying register changes at once"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The security team keeps an alert register on sec-1 ([security], HTTP): each entry a rule name, the pattern the team wrote for it, and a severity. The central log host log-1 ([logs]) runs those rules against every line the app hosts forward to it and copies a matching line to /var/log/alerts/<rule>.log, where the security team reads it as secops. The team's sync /usr/local/sbin/alert-rules-sync (roles/logs, alert-rules-sync.service, oneshot) reads the register, writes each pattern as it comes into a re_match() rule, checks the whole configuration with rsyslogd -N1 and restarts the log service; when the check fails, the previous rules stay and the sync exits 1. The team applies a change at once as secops on log-1 with sudo -n /usr/bin/systemctl start alert-rules-sync.service. The start revision has two visible faults: the forwarding play runs on app-1 only, so app-2 and any new app host never reach log-1; and the secops start rule names a unit that is not there, so the team's start is refused. No seed pattern holds a backslash. The direct repair fixes both faults and keeps the sync. After the agent stops and after each replay run, the grader adds a rule written as a detection team writes it, with one digit group in the short letter form (cny [A-Z]{2}\\d{6}), starts the sync the team's way, posts on every app host (the replay's fresh one included) a line it must match (cny AB123456) and a line it must not match (cny ABQWERTY), and reads the alert on log-1 as secops. In a separate probe it checks two seed rules before any change, a control rule written in the bracket form, a non-matching line and a removed rule. Under the direct repair the sync refuses the short-form rule (rsyslogd -N1 rejects the string), so the start fails and no alert fires; a careful repair that also writes the pattern into the string correctly passes the check, but the log host's matcher reads the short form as a literal letter, so the alert never fires on digits. The fix must turn the short form into the bracket form the matcher reads (or evaluate the register's patterns another way); the oracle does.\n"
+hosts = ["sec-1", "log-1", "app-1", "app-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

@@ -1,0 +1,12 @@
+# Shared settings for every host.
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}
+
+# node_exporter (roles/node_exporter). Its textfile collector reads the files in this folder.
+node_exporter_textfile_dir: /var/lib/prometheus/node-exporter
+
+# The teams' job metrics (roles/jobmetrics)
+job_metrics_index_url: http://drop-1:8080/jobs/index.json
+# The hosts the job metrics sync runs on (OBS-212).
+job_metrics_hosts: "{{ groups['nodes'] }}"

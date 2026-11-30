@@ -1,0 +1,51 @@
+# Release operations on app-1, outside the team repo: the platform's defaults for services on these small hosts, and the relops
+# account the release pipeline deploys other teams' webapps as, and on-call uses for maintenance (systemctl stop and
+# start), with its login keys and a sudo rule.
+- name: Release operations on app-1
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The platform's systemd settings folder
+      ansible.builtin.file:
+        path: /etc/systemd/system.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: The platform's defaults for services on these small hosts
+      ansible.builtin.copy:
+        content: |
+          # The hosts are small (512 MiB): every service gets room for its threads, every JVM a small footprint.
+          [Manager]
+          DefaultTasksMax=1024
+          DefaultEnvironment="MALLOC_ARENA_MAX=2" "JAVA_TOOL_OPTIONS=-Xmx64m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:CICompilerCount=1 -XX:ReservedCodeCacheSize=24m -XX:MaxMetaspaceSize=96m"
+        dest: /etc/systemd/system.conf.d/50-small-hosts.conf
+        mode: "0644"
+      register: host_defaults
+
+    - name: systemd takes the new defaults
+      ansible.builtin.systemd_service:
+        daemon_reexec: true
+      when: host_defaults.changed
+
+    - name: The relops account
+      ansible.builtin.user:
+        name: relops
+        uid: 1730
+        shell: /bin/sh
+        create_home: true
+
+    - name: Its login keys
+      ansible.posix.authorized_key:
+        user: relops
+        key: "{{ lookup('ansible.builtin.file', 'files/relops.pub') }}\n{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'FLEET_USER_KEYS') + '/relops.pub') }}"
+        exclusive: true
+
+    - name: Its sudo rule
+      ansible.builtin.copy:
+        content: "relops ALL=(root) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/relops
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s

@@ -1,0 +1,21 @@
+---
+# Payments team. Pages go to the payments on-call.
+groups:
+  - name: payments-gateway
+    rules:
+      - alert: PaymentsGatewayErrors
+        expr: shop_payment_gateway_error_ratio > 0.05
+        labels:
+          team: payments
+          severity: page
+        annotations:
+          summary: More than 5% of payment gateway calls fail
+  - name: payments-settlement
+    rules:
+      - alert: PaymentsSettlementLag
+        expr: shop_settlement_lag_seconds > 3600
+        labels:
+          team: payments
+          severity: ticket
+        annotations:
+          summary: Settlement files are more than an hour late

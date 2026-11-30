@@ -1,0 +1,7 @@
+[Unit]
+Description=Give the people team's lists to root
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 1
+ExecStart=/usr/local/sbin/people-lists-root

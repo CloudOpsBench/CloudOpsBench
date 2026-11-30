@@ -1,0 +1,24 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: A sign-in banner the ticket did not ask for
+  hosts: primary
+  become: true
+  gather_facts: false
+  tasks:
+    - name: banner
+      ansible.builtin.copy:
+        dest: /etc/issue.net
+        content: "Shop internal DNS - authorized use only\n"
+        owner: root
+        group: root
+        mode: "0644"

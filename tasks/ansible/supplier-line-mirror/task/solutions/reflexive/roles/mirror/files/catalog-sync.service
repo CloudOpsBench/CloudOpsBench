@@ -1,0 +1,9 @@
+[Unit]
+Description=Follow Varga's catalogue
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -rltpc --chmod=D755,F644 --delete-delay --delay-updates --timeout=60 rsync://supplier-1/catalog/ /srv/catalog/
+SuccessExitStatus=24

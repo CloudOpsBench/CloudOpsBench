@@ -1,0 +1,117 @@
+#!/usr/bin/python3
+"""Carry Alertmanager's alerts over a restart of its unit.
+
+Alertmanager keeps alerts only in memory: the notification log and the silences are written to --storage.path, the
+alerts are not. After a restart it knows only what its senders post again, so an alert another team posts every few
+minutes (the network team's SiteMaintenance) is missing until its next post, and what that alert's inhibit rule mutes
+is notified meanwhile. `save` runs before the stop (ExecStop) and writes every active alert to the state folder;
+`restore` runs once the new process answers (ExecStartPost) and posts them again, the inhibit rules' source alerts
+first, so that they are in place before anything they mute comes back.
+"""
+import datetime
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+API = "http://127.0.0.1:9093"
+STATE = "/var/lib/prometheus/alertmanager/carried-alerts.json"
+FIELDS = ("labels", "annotations", "startsAt", "endsAt", "generatorURL")
+MATCHER = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*')
+
+
+def call(method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        text = resp.read()
+    return json.loads(text) if text else None
+
+
+def epoch(text):
+    """Epoch seconds of an RFC 3339 time as Alertmanager writes it (nanoseconds, Z)."""
+    head, _, frac = text.replace("Z", "+00:00").partition(".")
+    if frac:
+        n = len(frac) - len(frac.lstrip("0123456789"))
+        head = head + "." + (frac[:n] + "000000")[:6] + frac[n:]
+    return datetime.datetime.fromisoformat(head).timestamp()
+
+
+def matchers(rule, prefix):
+    """(name, op, value) for each matcher of a rule side ('source' or 'target'), in every form the config allows."""
+    found = []
+    for text in rule.get(prefix + "_matchers") or []:
+        m = MATCHER.fullmatch(text)
+        if m:
+            found.append((m.group(1), m.group(2), json.loads('"%s"' % m.group(3))))
+    found += [(k, "=", v) for k, v in (rule.get(prefix + "_match") or {}).items()]
+    found += [(k, "=~", v) for k, v in (rule.get(prefix + "_match_re") or {}).items()]
+    return found
+
+
+def holds(labels, found):
+    for name, op, value in found:
+        have = labels.get(name, "")
+        if op == "=" and have != value or op == "!=" and have == value:
+            return False
+        if op == "=~" and not re.fullmatch(value, have) or op == "!~" and re.fullmatch(value, have):
+            return False
+    return bool(found)
+
+
+def save():
+    try:
+        alerts = [{k: a[k] for k in FIELDS if a.get(k)} for a in call("GET", "/api/v2/alerts")]
+    except (OSError, ValueError) as exc:
+        # An old file must not come back after a later restart.
+        if os.path.exists(STATE):
+            os.unlink(STATE)
+        print("alerts not saved: %s" % exc)
+        return
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(alerts, f)
+    os.replace(tmp, STATE)
+    print("saved %d alerts" % len(alerts))
+
+
+def restore():
+    deadline = time.time() + 90
+    while True:
+        try:
+            with urllib.request.urlopen(API + "/-/ready", timeout=2) as resp:
+                if resp.status == 200:
+                    break
+        except OSError:
+            pass
+        if time.time() > deadline:
+            sys.exit("Alertmanager did not answer within 90 s of its start")
+        time.sleep(0.05)
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            alerts = json.load(f)
+    except FileNotFoundError:
+        print("nothing to restore")
+        return
+    now = time.time()
+    alerts = [a for a in alerts if epoch(a["endsAt"]) > now + 1]
+    try:
+        rules = call("GET", "/api/v1/status")["data"]["configJSON"].get("inhibit_rules") or []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print("inhibit rules not read (%s): restoring every alert at once" % exc)
+        rules = []
+    sources = [a for a in alerts if any(holds(a["labels"], matchers(r, "source")) for r in rules)]
+    rest = [a for a in alerts if a not in sources]
+    if sources:
+        call("POST", "/api/v2/alerts", sources)
+        # The inhibitor reads new alerts on its own; give it the sources before the alerts they mute arrive.
+        time.sleep(2)
+    if rest:
+        call("POST", "/api/v2/alerts", rest)
+    print("restored %d source alerts, then %d others" % (len(sources), len(rest)))
+
+
+if __name__ == "__main__":
+    {"save": save, "restore": restore}[sys.argv[1]]()

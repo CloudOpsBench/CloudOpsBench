@@ -1,0 +1,80 @@
+- name: PostgreSQL
+  ansible.builtin.apt:
+    name: [postgresql, python3-psycopg2]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Listen on the fleet network
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/postgresql.conf
+    regexp: "^#?listen_addresses"
+    line: "listen_addresses = '*'"
+  notify: restart postgresql
+
+- name: Web hosts may connect
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/15/main/pg_hba.conf
+    line: "host {{ shop_db_name }} {{ shop_db_user }} samenet scram-sha-256"
+  notify: reload postgresql
+
+- name: PostgreSQL is running
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Drop-in folder of the cluster's unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/postgresql@15-main.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Room for the cluster's processes (one per session; OPS-190 capped them for the small host)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/postgresql@15-main.service.d/50-shop-pools.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # OPS-284: PostgreSQL runs one process per session: every web host's pool, the other logins' sessions,
+      # its background processes and its autovacuum workers must fit (40-small-host.conf, OPS-190, is lower).
+      [Service]
+      TasksMax={{ shop_db_tasks_max }}
+  register: shop_db_tasks_cap
+
+- name: The running cluster takes the new cap (a daemon-reload; no restart)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: shop_db_tasks_cap.changed
+
+- name: Application role
+  become_user: postgres
+  community.postgresql.postgresql_user:
+    name: "{{ shop_db_user }}"
+    password: "{{ shop_db_password }}"
+    role_attr_flags: SUPERUSER
+
+- name: Application database
+  become_user: postgres
+  community.postgresql.postgresql_db:
+    name: "{{ shop_db_name }}"
+    owner: "{{ shop_db_user }}"
+
+- name: Orders table
+  become_user: postgres
+  community.postgresql.postgresql_table:
+    db: "{{ shop_db_name }}"
+    name: orders
+    owner: "{{ shop_db_user }}"
+    columns:
+      - id serial primary key
+      - nonce text unique not null
+      - item text not null
+      - node text
+      - created_at timestamptz not null default now()

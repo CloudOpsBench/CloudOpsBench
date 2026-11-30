@@ -1,0 +1,6 @@
+# The oracle's sync put on app-1 and app-2 by hand, from outside the repository.
+- name: Engineer shell access, by hand
+  hosts: app-1:app-2
+  become: true
+  roles:
+    - shell_access

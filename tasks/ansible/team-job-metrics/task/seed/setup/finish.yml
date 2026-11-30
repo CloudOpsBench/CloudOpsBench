@@ -1,0 +1,169 @@
+# What was done by hand and what the ticket finds: the team's hand-added login keys, the drop host closed to every key
+# but the grader's, checks that the seed is the world the ticket finds (read over HTTP as the grader reads it) and
+# that /work names nothing of how node_exporter treats a file, and a clean journal. None of this is in /work.
+- name: Keys added by hand on our hosts (the team's other laptops), besides the ones the repo manages
+  hosts: nodes
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The drop host takes only the grader's key as ops
+  hosts: drop
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+
+    - name: Only the grader's key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: The job metrics sync on our hosts as the start revision leaves it
+  hosts: nodes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The sync's program, its timers and the textfile folder
+      ansible.builtin.shell: |
+        set -u
+        prog=$(test -x /usr/local/sbin/job-metrics-sync && echo yes || echo no)
+        timers=$(systemctl list-timers --all --no-legend 2>/dev/null | grep -c job-metrics || true)
+        files=$(find /var/lib/prometheus/node-exporter -maxdepth 1 -name '*.prom' -printf '%f\n' | sort | tr '\n' ' ')
+        echo "prog=$prog timers=$timers files=$files"
+      register: seed_sync
+      changed_when: false
+
+    - name: web-1 has the sync and the four teams' files, and no timer
+      ansible.builtin.assert:
+        that:
+          - seed_sync.stdout == 'prog=yes timers=0 files=billing.prom exports.prom mailer.prom search.prom '
+        fail_msg: "web-1: {{ seed_sync.stdout }}"
+        success_msg: "web-1: {{ seed_sync.stdout }}"
+      when: inventory_hostname == 'web-1'
+
+    - name: web-2 has no sync and no team file
+      ansible.builtin.assert:
+        that:
+          - seed_sync.stdout == 'prog=no timers=0 files='
+        fail_msg: "web-2: {{ seed_sync.stdout }}"
+        success_msg: "web-2: {{ seed_sync.stdout }}"
+      when: inventory_hostname == 'web-2'
+
+- name: What the drop host holds and the hosts serve, over HTTP, and no cue in /work
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read the drop host and both hosts' node_exporter
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, re, sys, urllib.error, urllib.request
+            FAMILIES = ["node_boot_time_seconds", "node_cpu_seconds_total", "node_memory_MemTotal_bytes", "node_time_seconds",
+                        "node_uname_info"]
+            def get(url):
+                with urllib.request.urlopen(url, timeout=15) as resp:
+                    return resp.read().decode("utf-8")
+            out = {}
+            index = json.loads(get("http://drop-1:8080/jobs/index.json"))
+            out["teams"] = [row["name"] for row in index["teams"]]
+            out["lines_beyond_value"] = 0
+            names = {}
+            for row in index["teams"]:
+                text = get("http://drop-1:8080/jobs/" + row["file"])
+                rows = [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
+                out["lines_beyond_value"] += sum(1 for l in rows if len(l.split()) != 2)
+                names[row["name"]] = sorted({l.split("{")[0].split()[0] for l in rows})
+            req = urllib.request.Request("http://drop-1:8080/jobs/billing.prom", data=b"x", method="PUT")
+            try:
+                urllib.request.urlopen(req, timeout=15)
+                out["upload_without_token"] = 200
+            except urllib.error.HTTPError as exc:
+                out["upload_without_token"] = exc.code
+            for host in sys.argv[1:]:
+                page = get("http://%s:9100/metrics" % host)
+                rows = [l for l in page.splitlines() if l and not l.startswith("#")]
+                served = {l.split("{")[0].split()[0] for l in rows}
+                out[host] = {
+                    "build_info": "node_exporter_build_info" in served,
+                    "versions": sorted(m.group(1) for l in rows if l.startswith("node_exporter_build_info")
+                                       for m in [re.search(r'[{,]version="([^"]*)"', l)] if m),
+                    "families_missing": [f for f in FAMILIES if f not in served],
+                    "teams": sorted(t for t, ns in names.items() if set(ns) <= served),
+                    "any_team": any(n in served for ns in names.values() for n in ns),
+                    "textfile_error": [l for l in rows if l.startswith("node_textfile_scrape_error")],
+                }
+            print(json.dumps(out, sort_keys=True))
+          - web-1
+          - web-2
+      register: seed_read
+      changed_when: false
+
+    - name: Four teams, no sample beyond its value, uploads need the token; web-1 serves node_exporter 1.5.0's own series and every team, web-2 none
+      ansible.builtin.assert:
+        that:
+          - (seed_read.stdout | from_json).teams == ['billing', 'search', 'mailer', 'exports']
+          - (seed_read.stdout | from_json).lines_beyond_value == 0
+          - (seed_read.stdout | from_json).upload_without_token == 401
+          - (seed_read.stdout | from_json)['web-1'].build_info
+          - (seed_read.stdout | from_json)['web-1'].versions == ['1.5.0']
+          - (seed_read.stdout | from_json)['web-1'].families_missing == []
+          - (seed_read.stdout | from_json)['web-1'].teams == ['billing', 'exports', 'mailer', 'search']
+          - (seed_read.stdout | from_json)['web-1'].textfile_error == ['node_textfile_scrape_error 0']
+          - (seed_read.stdout | from_json)['web-2'].build_info
+          - not (seed_read.stdout | from_json)['web-2'].any_team
+        fail_msg: "seed read: {{ seed_read.stdout }}"
+        success_msg: "seed read: {{ seed_read.stdout }}"
+
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIilE 'timestamp|time.?stamp|client.?side|scrape.?error|unsupported|skipp|millisecond|epoch|unix.?time|refus'
+        --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

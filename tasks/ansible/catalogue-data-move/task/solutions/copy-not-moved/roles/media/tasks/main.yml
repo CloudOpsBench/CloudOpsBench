@@ -1,0 +1,65 @@
+# The media tree and media-sync, which keeps it the same as the content team's export.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The images on /data
+  ansible.builtin.file:
+    path: "{{ media_data }}/images"
+    state: directory
+    mode: "0755"
+
+- name: The media tree
+  ansible.builtin.file:
+    path: "{{ media_root }}"
+    state: directory
+    mode: "0755"
+
+- name: The images' link
+  ansible.builtin.file:
+    src: "{{ media_data }}/images"
+    dest: "{{ media_root }}/images"
+    state: link
+
+- name: The catalogues' folder
+  ansible.builtin.file:
+    path: "{{ media_root }}/catalogues"
+    state: directory
+    mode: "0755"
+
+- name: media-sync
+  ansible.builtin.copy:
+    src: media-sync
+    dest: /usr/local/bin/media-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - media-sync.service
+    - media-sync.timer
+  notify: Reload systemd
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: media-sync runs on its timer
+  ansible.builtin.systemd_service:
+    name: media-sync.timer
+    state: started
+    enabled: true
+
+- name: A copy of the catalogues on /data
+  ansible.builtin.command:
+    cmd: rsync -a rsync://files-1/export/catalogues/ {{ media_data }}/catalogues/
+    creates: "{{ media_data }}/catalogues/footwear-2026.pdf"

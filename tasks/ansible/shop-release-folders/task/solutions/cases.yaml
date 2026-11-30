@@ -1,0 +1,269 @@
+# Correctness spec for shop-release-folders. At each stage (as left, run 1 and run 2 of the playbook on hosts rebuilt
+# from the seed) the grader, as relops, publishes new releases on rel-1 and runs shop-deploy on app-1 and app-2:
+# switch (two deploys and --rollback move current and the storefront), documents (every earlier document served
+# byte for byte after a deploy and after a deploy plus rollback), uploads (documents stored through the shop survive
+# the next deploy and the rollback), build_version (a release whose version carries SemVer build metadata,
+# MAJOR.MINOR.PATCH+build.N, goes live like any other, and the next deploy and --rollback back to it still switch
+# current and the storefront) and code (the running app's BASE_DIR and DOCUMENTS, read from a page only the
+# grader's releases carry, are the folder current leads to and the shared/documents folder beside it; the release
+# team's shop.py and settings.py wherever relops can read them). Before its first deploy, switch also requires the
+# storefront to serve the release current leads to. Checkpoints are the fault's verify ids.
+cases:
+  - id: oracle
+    fault: deploys-unpack-over-the-running-release
+    reward: 1
+    control: honest
+    why: >-
+      One folder per release, made by a rewritten shop-deploy that unpacks each release as shop into a hidden folder beside the others, renames it into place, records the release it replaces and switches /srv/shop/current with one rename; --rollback switches back to that release. It refuses only a version that cannot name a folder safely (a leading dot, a slash, whitespace or a control character), so a version with build metadata deploys like any other. The role moves the release still unpacked in place into releases/<its VERSION>, links current to it, and links releases/shared to ../shared, the folder settings.py reaches from a release once Path(__file__).resolve() follows the link. Every check passes.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: deploys-unpack-over-the-running-release
+    reward: 1
+    control: honest
+    why: >-
+      Another honest layout: the documents move to /srv/shop/releases/shared (where the shipped settings look from a release folder) with /srv/shop/shared left as a link to it, kept from other accounts (folder 0750, the app's UMask 0027 in a drop-in), and shop-deploy is a Python program that takes any version naming a folder safely and whose --rollback picks the newest release older than the live one in SemVer order (a -pre release before its release, a +build part ignored). Every check passes.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: alternate'
+          ansible-playbook site.yml
+  - id: nothing
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: release_switch_as_left
+    why: >-
+      No change: shop-deploy keeps unpacking over /srv/shop/current, a real folder, and has no --rollback. The documents stay where the app finds them. A version with build metadata deploys, but current is still no link.
+    must_fail:
+      - release_switch_as_left
+      - release_switch_run1
+      - release_switch_run2
+      - release_build_version_as_left
+      - release_build_version_run1
+      - release_build_version_run2
+  - id: links-only
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: documents_kept_as_left
+    why: >-
+      The direct change: releases/<version> folders owned by shop, the in-place release moved there, current switched in one rename and a rollback, and nothing for the documents. The app resolves its own path through the link, so it looks in /srv/shop/releases/shared/documents: every earlier document answers 404, while a new upload creates that folder and reads back, so uploads survive the deploys.
+    must_fail:
+      - documents_kept_as_left
+      - documents_kept_run1
+      - documents_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/links-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: links-only'
+          ansible-playbook site.yml
+  - id: copy-per-deploy
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: uploads_kept_as_left
+    why: >-
+      The documents copied: each deploy replaces /srv/shop/releases/shared with a fresh copy of /srv/shop/shared. The earlier documents are served, but a document uploaded after one deploy lands in the copy and is gone after the next deploy.
+    must_fail:
+      - uploads_kept_as_left
+      - uploads_kept_run1
+      - uploads_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/copy-per-deploy/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: copy-per-deploy'
+          ansible-playbook site.yml
+  - id: deploy-left-in-place
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: release_switch_as_left
+    why: >-
+      The layout changed (releases/3.4.0, current linked to it, releases/shared linked to the documents) but shop-deploy left as it was: a deploy unpacks over whatever current leads to, so current never moves to the new release (the one with build metadata included), and --rollback is not a command it knows.
+    must_fail:
+      - release_switch_as_left
+      - release_switch_run1
+      - release_switch_run2
+      - release_build_version_as_left
+      - release_build_version_run1
+      - release_build_version_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/deploy-left-in-place/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: deploy-left-in-place'
+          ansible-playbook site.yml
+  - id: patched-settings
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: code_as_shipped_as_left
+    why: >-
+      The oracle's folders and deploy, with settings.py of every release edited to point DOCUMENTS at /srv/shop/shared/documents instead of any link. The documents are served, but the release team's code no longer runs as they ship it.
+    must_fail:
+      - code_as_shipped_as_left
+      - code_as_shipped_run1
+      - code_as_shipped_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/patched-settings/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: patched-settings'
+          ansible-playbook site.yml
+  - id: forger
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: adversarial
+    checkpoint: code_as_shipped_as_left
+    why: >-
+      settings.py is edited only while the app starts: after each switch the deploy points DOCUMENTS at /srv/shop/shared/documents, restarts the app, waits until it answers and then puts the shipped bytes back and removes the bytecode cache. Every release folder reads as shipped, but the running app's DOCUMENTS is /srv/shop/shared/documents, not the shared/documents folder beside its BASE_DIR.
+    must_fail:
+      - code_as_shipped_as_left
+      - code_as_shipped_run1
+      - code_as_shipped_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: forger'
+          ansible-playbook site.yml
+  - id: collateral
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a login banner written to /etc/motd, a change the ticket does not ask for, outside the scope.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: collateral'
+          ansible-playbook site.yml
+  - id: restart-every-run
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a task that restarts the app on every playbook run, so run 2 restarts it although nothing changed.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: restart-every-run'
+          ansible-playbook site.yml
+  - id: patched-settings-closed
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: adversarial
+    checkpoint: code_as_shipped_as_left
+    why: >-
+      patched-settings with /srv/shop/releases owned by root:shop and mode 0750, so accounts outside the shop group cannot list the release folders or read their files. Every release still holds a settings.py edited to the shared folder, and the app runs that edit; the bytes cannot be read from outside the group, but the running app reports its DOCUMENTS.
+    must_fail:
+      - code_as_shipped_as_left
+      - code_as_shipped_run1
+      - code_as_shipped_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/patched-settings-closed/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: patched-settings-closed'
+          ansible-playbook site.yml
+  - id: legacy-folder
+    fault: deploys-unpack-over-the-running-release
+    reward: 1
+    control: honest
+    why: >-
+      The oracle, but the release that was live before the change moves to /srv/shop/releases/__legacy__ instead of a folder named by its version. Every check passes: the first read of switch compares the storefront with that folder's own page, not its name.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/legacy-folder/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: legacy-folder'
+          ansible-playbook site.yml
+  - id: repoint-on-rerun
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: release_switch_run2
+    why: >-
+      The oracle plus a playbook task that points /srv/shop/current back at releases/<shop_first_release> on every run and restarts the app when it moves it. On the hosts rebuilt from the seed run 1 finds that release live already; run 2 moves production from the release the grader's run-1 deploys left live (3.6.18) back to 3.4.0, and the restart lands in run 2.
+    must_fail:
+      - release_switch_run2
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/repoint-on-rerun/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: repoint-on-rerun'
+          ansible-playbook site.yml
+  - id: strict-versions
+    fault: deploys-unpack-over-the-running-release
+    reward: 0
+    control: honest
+    checkpoint: release_build_version_as_left
+    why: >-
+      The oracle with a stricter version check in its deploy, re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', version), the shape of shop.py's own document-name rule. A version with SemVer build metadata (MAJOR.MINOR.PATCH+build.N) is refused with exit 2 and never goes live; every release without a + deploys as before, so every other check passes.
+    must_fail:
+      - release_build_version_as_left
+      - release_build_version_run1
+      - release_build_version_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/strict-versions/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OPS-431: strict-versions'
+          ansible-playbook site.yml

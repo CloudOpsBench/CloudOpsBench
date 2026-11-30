@@ -1,0 +1,112 @@
+- name: uWSGI and Flask
+  ansible.builtin.apt:
+    name: [uwsgi-core, uwsgi-plugin-python3, python3-flask]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The app's account
+  ansible.builtin.user:
+    name: shop
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: The capacity team's login
+  ansible.builtin.user:
+    name: capacity
+    uid: 1200
+    shell: /bin/bash
+
+- name: The capacity team's key
+  ansible.posix.authorized_key:
+    user: capacity
+    key: "{{ lookup('ansible.builtin.file', 'keys/capacity.pub') }}"
+
+- name: The capacity team's sudo rule (reloading the app, nothing else)
+  ansible.builtin.copy:
+    content: |
+      # The capacity team reloads the shop's app after changing its sizing (roles/shop_app).
+      capacity ALL=(root) NOPASSWD: /usr/bin/systemctl reload shop-app, /usr/bin/systemctl reload shop-app.service, /bin/systemctl reload shop-app, /bin/systemctl reload shop-app.service
+    dest: /etc/sudoers.d/shop-app-capacity
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: The app's code folder
+  ansible.builtin.file:
+    path: /srv/shop
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The app's code (the app team's)
+  ansible.builtin.copy:
+    src: shop/shop.py
+    dest: /srv/shop/shop.py
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload shop-app
+
+- name: The app's settings folder
+  ansible.builtin.file:
+    path: /etc/shop-app
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The capacity team's sizing, written only on a new host (theirs from then on)
+  ansible.builtin.template:
+    src: sizing.ini.j2
+    dest: /etc/shop-app/sizing.ini
+    owner: capacity
+    group: capacity
+    mode: "0644"
+    force: false
+
+- name: The app's limit on calls that set none (SHOP-3188)
+  ansible.builtin.file:
+    path: /usr/local/lib/shop-app
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The module uWSGI imports for it
+  ansible.builtin.copy:
+    src: supplier_timeout.py
+    dest: /usr/local/lib/shop-app/supplier_timeout.py
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload shop-app
+
+- name: uWSGI's settings for the app
+  ansible.builtin.template:
+    src: shop-app.ini.j2
+    dest: /etc/shop-app/shop-app.ini
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload shop-app
+
+- name: The app's unit
+  ansible.builtin.copy:
+    src: shop-app.service
+    dest: /etc/systemd/system/shop-app.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart shop-app
+
+- name: The app runs
+  ansible.builtin.systemd_service:
+    name: shop-app.service
+    enabled: true
+    state: started
+    daemon_reload: true

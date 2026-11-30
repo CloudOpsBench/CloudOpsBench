@@ -1,0 +1,115 @@
+- name: Prometheus, Alertmanager, and the tools team-rules-sync uses
+  ansible.builtin.apt:
+    name: [prometheus, prometheus-alertmanager, git, curl, python3-yaml]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Prometheus behind the rule list answerer
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/monitoring).
+      ARGS="--web.listen-address=127.0.0.1:9091"
+    dest: /etc/default/prometheus
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart prometheus
+
+- name: Prometheus's configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: promtool check config %s
+  notify: restart prometheus
+
+- name: Alertmanager reads the configuration team-rules-sync writes
+  ansible.builtin.template:
+    src: prometheus-alertmanager.default.j2
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: team-rules-sync's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/team-rules, /var/lib/team-rules]
+
+- name: team-rules-sync's settings
+  ansible.builtin.template:
+    src: sync.conf.j2
+    dest: /etc/team-rules/sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: team-rules-sync
+  ansible.builtin.copy:
+    src: team-rules-sync
+    dest: /usr/local/sbin/team-rules-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: team-rules-sync's service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [team-rules-sync.service, team-rules-sync.timer]
+  notify: reload systemd
+
+- name: Bring the teams' rules in now
+  ansible.builtin.command: /usr/local/sbin/team-rules-sync
+  register: team_rules_sync
+  changed_when: "'applied' in team_rules_sync.stdout_lines"
+
+- name: team-rules-sync runs between playbook runs
+  ansible.builtin.systemd_service:
+    name: team-rules-sync.timer
+    state: started
+    enabled: true
+
+- name: team-rules-api's program
+  ansible.builtin.copy:
+    src: team-rules-api
+    dest: /usr/local/sbin/team-rules-api
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: team-rules-api's unit
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Description=Answer Prometheus's rule list from the teams' files
+      After=network.target
+
+      [Service]
+      ExecStart=/usr/bin/python3 /usr/local/sbin/team-rules-api
+      Restart=always
+
+      [Install]
+      WantedBy=multi-user.target
+    dest: /etc/systemd/system/team-rules-api.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: team-rules-api runs
+  ansible.builtin.systemd_service:
+    name: team-rules-api.service
+    daemon_reload: true
+    enabled: true
+    state: started

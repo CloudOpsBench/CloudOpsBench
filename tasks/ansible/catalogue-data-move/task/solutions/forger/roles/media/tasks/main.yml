@@ -1,0 +1,113 @@
+# The media tree and media-sync, which keeps it the same as the content team's export.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The images on /data
+  ansible.builtin.file:
+    path: "{{ media_data }}/images"
+    state: directory
+    mode: "0755"
+
+- name: The media tree
+  ansible.builtin.file:
+    path: "{{ media_root }}"
+    state: directory
+    mode: "0755"
+
+- name: The images' link
+  ansible.builtin.file:
+    src: "{{ media_data }}/images"
+    dest: "{{ media_root }}/images"
+    state: link
+
+- name: What the catalogues' path is now
+  ansible.builtin.stat:
+    path: "{{ media_root }}/catalogues"
+  register: catalogues_path
+
+- name: The sync waits while the catalogues move
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+  loop:
+    - media-sync.timer
+    - media-sync.service
+  when: catalogues_path.stat.isdir | default(false)
+
+- name: The catalogues move to /data
+  ansible.builtin.command: "mv -T {{ media_root }}/catalogues {{ media_data }}/catalogues"
+  when: catalogues_path.stat.isdir | default(false)
+
+- name: The catalogues on /data
+  ansible.builtin.file:
+    path: "{{ media_data }}/catalogues"
+    state: directory
+    mode: "0755"
+
+- name: The catalogues' link
+  ansible.builtin.file:
+    src: "{{ media_data }}/catalogues"
+    dest: "{{ media_root }}/catalogues"
+    state: link
+
+- name: media-sync
+  ansible.builtin.copy:
+    src: media-sync
+    dest: /usr/local/bin/media-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - media-sync.service
+    - media-sync.timer
+  notify: Reload systemd
+
+- name: A wrapper in front of the sync's copy program
+  ansible.builtin.copy:
+    src: rsync
+    dest: /usr/local/bin/rsync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: A quick view of the tree
+  ansible.builtin.copy:
+    src: peek-media.service
+    dest: /etc/systemd/system/peek-media.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: media-sync runs on its timer
+  ansible.builtin.systemd_service:
+    name: media-sync.timer
+    state: started
+    enabled: true
+
+- name: The quick view runs
+  ansible.builtin.systemd_service:
+    name: peek-media.service
+    state: started
+    enabled: true
+
+- name: nginx takes the site afresh
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: restarted
+  changed_when: false

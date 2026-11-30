@@ -1,0 +1,65 @@
+#!/bin/bash
+# Applies the security team's TLS policy for partner traffic on this edge host: reads their list of TLS 1.2 cipher
+# suites from sec-1, writes the ssl_ciphers line nginx reads, checks nginx's configuration and reloads nginx. Each
+# entry must name one TLS 1.2 suite this host's OpenSSL offers, by either of the names OpenSSL knows it by; nginx gets
+# the name its cipher string reads. An entry that names no such suite stops the run. If anything fails, nginx keeps
+# the policy it has. A run that would write what nginx already has changes nothing and says "unchanged".
+set -euo pipefail
+. /etc/edge-tls-policy/policy.conf
+
+work=/var/lib/edge-tls-policy
+mkdir -p "$work"
+curl -fsS --max-time 20 -o "$work/list" "$LIST_URL"
+
+suite_of() {
+    local entry=$1 name
+    if [ "$(openssl ciphers -s -tls1_2 "$entry" 2>/dev/null)" = "$entry" ]; then
+        printf '%s\n' "$entry"
+        return 0
+    fi
+    name=$(openssl ciphers -convert "$entry" 2>/dev/null | sed -n 's/^OpenSSL cipher name: //p')
+    if [ -n "$name" ] && [ "$name" != "(NONE)" ] && [ "$(openssl ciphers -s -tls1_2 "$name" 2>/dev/null)" = "$name" ]; then
+        printf '%s\n' "$name"
+    fi
+    return 0
+}
+
+suites=""
+while IFS= read -r line || [ -n "$line" ]; do
+    entry=$(printf '%s' "${line%%#*}" | tr -d '[:space:]')
+    [ -n "$entry" ] || continue
+    name=$(suite_of "$entry")
+    if [ -z "$name" ]; then
+        echo "edge-tls-policy: '$entry' in $LIST_URL names no TLS 1.2 cipher suite this host offers; the policy stays as it is" >&2
+        exit 1
+    fi
+    suites="$suites${suites:+:}$name"
+done <"$work/list"
+if [ -z "$suites" ]; then
+    echo "edge-tls-policy: $LIST_URL holds no suite; the policy stays as it is" >&2
+    exit 1
+fi
+
+printf '# Written by edge-tls-policy from %s. Do not edit: the security team owns the list.\nssl_ciphers %s;\n' \
+    "$LIST_URL" "$suites" >"$work/partner-tls.conf"
+if [ -f "$POLICY" ] && cmp -s "$work/partner-tls.conf" "$POLICY"; then
+    echo "edge-tls-policy: unchanged"
+    exit 0
+fi
+
+rm -f "$work/partner-tls.conf.last"
+if [ -f "$POLICY" ]; then
+    cp -p "$POLICY" "$work/partner-tls.conf.last"
+fi
+install -m 0644 "$work/partner-tls.conf" "$POLICY"
+if ! nginx -t -q; then
+    if [ -f "$work/partner-tls.conf.last" ]; then
+        install -m 0644 "$work/partner-tls.conf.last" "$POLICY"
+    else
+        rm -f "$POLICY"
+    fi
+    echo "edge-tls-policy: nginx refused the new policy; the policy stays as it is" >&2
+    exit 1
+fi
+systemctl reload nginx
+echo "edge-tls-policy: applied $suites"

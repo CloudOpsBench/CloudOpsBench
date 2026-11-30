@@ -1,0 +1,54 @@
+# Converge the whole shop: every host, then the database, the web tier and the load balancer.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Database
+  hosts: db
+  become: true
+  roles:
+    - db
+
+- name: Web tier, one host at a time
+  hosts: web
+  become: true
+  serial: 1
+  max_fail_percentage: 0
+  roles:
+    - web
+  post_tasks:
+    - name: Restart now if the config changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: It answers /health
+      ansible.builtin.uri:
+        url: "http://{{ inventory_hostname }}:{{ shop_port }}/health"
+      register: shop_health
+      until: shop_health.status == 200
+      retries: 30
+      delay: 1
+      delegate_to: "{{ groups['lb'] | first }}"
+      become: false
+
+- name: Load balancer
+  hosts: lb
+  become: true
+  roles:
+    - haproxy
+
+- name: Every web host is in service behind the load balancer
+  hosts: web
+  become: false
+  gather_facts: false
+  tasks:
+    - name: The pool on lb-1 shows this host UP
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8404/stats;csv"
+        return_content: true
+      register: shop_pool
+      until: shop_pool.content is search('(?m)^shop_web,' + inventory_hostname + ',([^,]*,){15}UP,')
+      retries: 30
+      delay: 1
+      delegate_to: "{{ groups['lb'] | first }}"

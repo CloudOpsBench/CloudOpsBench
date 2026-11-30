@@ -1,0 +1,81 @@
+# The security team's host, as it runs before the team repo touches anything. It is not in /work: the agent never
+# changes it. sec-1 holds the security team's account and publishes the alert register over HTTP.
+- name: The security team's host
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The security team's group
+      ansible.builtin.group:
+        name: secops
+        gid: 1500
+
+    - name: The security team's account
+      ansible.builtin.user:
+        name: secops
+        uid: 1500
+        group: secops
+        shell: /bin/sh
+        home: /home/secops
+        create_home: true
+
+    - name: The security team's key
+      ansible.posix.authorized_key:
+        user: secops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/secops.pub') }}"
+
+    - name: The register's web account
+      ansible.builtin.user:
+        name: secwww
+        uid: 991
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The register tree
+      ansible.builtin.file:
+        path: /srv/secalert/export
+        state: directory
+        owner: secops
+        group: secops
+        mode: '0755'
+
+    - name: The register
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/rules.tsv"
+        dest: /srv/secalert/export/rules.tsv
+        owner: secops
+        group: secops
+        mode: '0644'
+
+    - name: The register's web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/secalert-export.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Security alert register over HTTP (security team)
+          After=network.target
+
+          [Service]
+          User=secwww
+          ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/secalert
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: The register's web service runs
+      ansible.builtin.systemd_service:
+        name: secalert-export.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The register answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

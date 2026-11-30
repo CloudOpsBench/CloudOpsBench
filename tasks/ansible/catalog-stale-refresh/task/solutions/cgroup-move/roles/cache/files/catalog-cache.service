@@ -1,0 +1,6 @@
+[Unit]
+Description=Cache of catalog pages behind nginx (never started: its group is borrowed)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/true

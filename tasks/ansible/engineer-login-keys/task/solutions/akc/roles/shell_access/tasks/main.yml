@@ -1,0 +1,41 @@
+# The engineers' shell-access sync and the command sshd asks for an engineer's keys, their unit, the sshd drop-in
+# that names the command, and the scheduler's one sudo rule. The playbook only installs them, and runs the sync once
+# when it changed.
+- name: The shell-access program and the command sshd asks for an engineer's keys
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [shell-access, engineer-keys]
+  notify: run the sync
+
+- name: sshd asks engineer-keys for an engineer's keys
+  ansible.builtin.copy:
+    src: 20-engineer-keys.conf
+    dest: /etc/ssh/sshd_config.d/20-engineer-keys.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload ssh
+
+- name: The shell-access unit
+  ansible.builtin.copy:
+    src: shell-access.service
+    dest: /etc/systemd/system/shell-access.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - reload systemd
+    - run the sync
+
+- name: The scheduler may start the sync
+  ansible.builtin.copy:
+    content: "{{ scheduler_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start shell-access.service\n"
+    dest: /etc/sudoers.d/shell-access
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

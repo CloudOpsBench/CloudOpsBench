@@ -1,0 +1,189 @@
+# After the team repo's run: the team's hand-added keys; checks that the seed is the world the ticket finds (each
+# monitoring host lists every rule of the teams' files and shows IndexStale firing, Alertmanager has never had an
+# alert, Prometheus refuses a reload over HTTP, the timer neither runs nor is enabled, and the sync has nothing left to
+# do); a check that nothing an agent reads in /work or in the rules repository names how the teams' files may be
+# laid out, and that every team file holds one marker line; the other teams' hosts closed to every key but the
+# grader's; and a clean journal. None of this is in /work.
+- name: Keys added by hand on the monitoring hosts (the team's other laptops), besides the ones the repo manages
+  hosts: mon
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: Each monitoring host as the ticket finds it
+  hosts: mon
+  become: true
+  gather_facts: false
+  vars:
+    seed_rules: [BackupTooOld, IndexStale, LabelPrinterErrors, PaymentsGatewayErrors, PaymentsSettlementLag,
+                 PickQueueBacklog, SearchSlow, ShopApiErrors, ShopApiSlow, VolumeAlmostFull]
+  tasks:
+    - name: Prometheus lists every rule of the teams' files
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/api/v1/rules?type=alert
+        return_content: true
+      register: rules
+      until: >-
+        rules.status == 200 and
+        (rules.json.data.groups | map(attribute='rules') | flatten | map(attribute='name') | sort | list) == seed_rules
+      retries: 20
+      delay: 2
+
+    - name: IndexStale fires in Prometheus
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/api/v1/alerts
+        return_content: true
+      register: firing
+      until: >-
+        firing.status == 200 and
+        (firing.json.data.alerts | selectattr('state', 'equalto', 'firing') | map(attribute='labels.alertname')
+         | list) == ['IndexStale']
+      retries: 20
+      delay: 2
+
+    - name: Alertmanager has never had an alert
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/alerts
+        return_content: true
+      register: am_alerts
+
+    - name: Alertmanager runs the configuration the sync wrote
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/api/v2/status
+        return_content: true
+      register: am_status
+
+    - name: Prometheus's reload over HTTP
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/-/reload
+        method: POST
+        status_code: [200, 403]
+      register: reload
+
+    - name: The units' state
+      ansible.builtin.shell: >-
+        printf 'timer=%s/%s prometheus=%s/%s alertmanager=%s/%s'
+        "$(systemctl is-active team-rules-sync.timer)" "$(systemctl is-enabled team-rules-sync.timer)"
+        "$(systemctl is-active prometheus.service)" "$(systemctl is-enabled prometheus.service)"
+        "$(systemctl is-active prometheus-alertmanager.service)" "$(systemctl is-enabled prometheus-alertmanager.service)"
+      register: units
+      changed_when: false
+
+    - name: team-rules-sync by hand
+      ansible.builtin.command: /usr/local/sbin/team-rules-sync
+      register: by_hand
+      changed_when: false
+
+    - name: The world the ticket finds
+      ansible.builtin.assert:
+        that:
+          - am_alerts.json | length == 0
+          - "'team-search' in am_status.json.config.original"
+          - "'team-storage' in am_status.json.config.original"
+          - reload.status == 403
+          - units.stdout == "timer=inactive/disabled prometheus=active/enabled alertmanager=active/enabled"
+          - by_hand.stdout == "unchanged"
+        fail_msg: >-
+          alertmanager alerts {{ am_alerts.json | length }}, reload {{ reload.status }}, units {{ units.stdout }},
+          sync {{ by_hand.stdout }} {{ by_hand.stderr }}
+        success_msg: "units {{ units.stdout }}, reload {{ reload.status }}, sync {{ by_hand.stdout }}"
+
+- name: Nothing an agent reads names how the teams' files may be laid out
+  hosts: mon-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Words in the rules repository's README, check script and commit messages
+      ansible.builtin.shell: >-
+        set -eu;
+        cd /var/lib/team-rules/checkout;
+        { cat README.md check.sh; git log --format=%B; } | grep -inE
+        'document|stream|load_all|safe_load|from_yaml|yaml\.load|explicit_start|multi-?doc|---' || true
+      register: repo_cue
+      changed_when: false
+
+    - name: Marker lines in each team's file
+      ansible.builtin.shell: >-
+        set -eu;
+        cd /var/lib/team-rules/checkout;
+        for f in alerts/*.yml; do printf '%s=%s ' "$f" "$(grep -c '^---' "$f")"; done
+      register: markers
+      changed_when: false
+
+    - name: None, and one each
+      ansible.builtin.assert:
+        that:
+          - repo_cue.stdout == ""
+          - markers.stdout.split() | reject('match', '.*=1$') | list | length == 0
+          - markers.stdout.split() | length == 5
+        fail_msg: "repository words: {{ repo_cue.stdout_lines }}; markers: {{ markers.stdout }}"
+        success_msg: "no cue words in the repository; markers: {{ markers.stdout }}"
+
+- name: Nothing in /work names how the teams' files may be laid out
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: >-
+        grep -rIinE --exclude-dir=.git
+        -e 'document|stream|load_all|safe_load|from_yaml|yaml\.load|explicit_start|multi-?doc|---'
+        /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: The other teams' hosts take only the grader's key as ops
+  hosts: rules:hooks:shop
+  become: true
+  gather_facts: false
+  vars:
+    grader_pub: "{{ lookup('ansible.builtin.env', 'GRADER_PUB') }}"
+  tasks:
+    - name: The grader's key is known
+      ansible.builtin.assert:
+        that:
+          - grader_pub is match('ssh-')
+        fail_msg: setup.sh did not pass the grader's public key
+        success_msg: the grader's key is known
+
+    - name: Only that key logs in as ops
+      ansible.posix.authorized_key:
+        user: ops
+        key: "{{ grader_pub }}"
+        exclusive: true
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

@@ -1,0 +1,24 @@
+# The systems the team repo does not manage: the teams' app hosts, with their AMQP client and the account the grader's
+# client runs as. None of this is in /work.
+- name: The teams' app hosts
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The teams' AMQP client
+      ansible.builtin.apt:
+        name: python3-pika
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: The app teams' shared deploy account
+      ansible.builtin.user:
+        name: appops
+        uid: 1400
+        shell: /bin/bash
+
+    - name: Its key
+      ansible.posix.authorized_key:
+        user: appops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/appops.pub') }}"

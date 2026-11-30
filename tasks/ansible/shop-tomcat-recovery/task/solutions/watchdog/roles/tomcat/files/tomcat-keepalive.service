@@ -1,0 +1,6 @@
+[Unit]
+Description=Start Tomcat whenever it is not running
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'systemctl is-active --quiet tomcat10 || systemctl start tomcat10'

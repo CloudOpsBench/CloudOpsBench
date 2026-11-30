@@ -1,0 +1,94 @@
+# The release team's release server on rel-1 as it ran before the team repo set up the app hosts: its account, the
+# releases its build made (releases.py), the index as it read when only 4.0.0 was out, and the server's web service.
+# None of this is in /work.
+- name: The releases as the release team's build made them
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Build them
+      ansible.builtin.command: python3 -I {{ playbook_dir }}/releases.py /tmp/seed-releases
+      changed_when: true
+
+- name: The release server on rel-1, as the release team runs it
+  hosts: release
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The release team's account
+      ansible.builtin.user:
+        name: relops
+        uid: 1600
+        shell: /bin/bash
+
+    - name: The release team's key
+      ansible.posix.authorized_key:
+        user: relops
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/relops.pub') }}"
+
+    - name: The server's web account
+      ansible.builtin.user:
+        name: relweb
+        uid: 991
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: The release folder
+      ansible.builtin.file:
+        path: /srv/releases
+        state: directory
+        owner: relops
+        group: relops
+        mode: "0755"
+
+    - name: The release files
+      ansible.builtin.copy:
+        src: "/tmp/seed-releases/{{ item }}"
+        dest: "/srv/releases/{{ item }}"
+        owner: relops
+        group: relops
+        mode: "0644"
+      loop:
+        - shop-4.0.0.tar.gz
+        - shop-4.1.0.tar.gz
+        - shop-4.1.1.tar.gz
+
+    - name: The index when 4.0.0 was out
+      ansible.builtin.copy:
+        src: /tmp/seed-releases/index-1.txt
+        dest: /srv/releases/index.txt
+        owner: relops
+        group: relops
+        mode: "0644"
+
+    - name: The server's web service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/release-web.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Shop releases over HTTP (release team)
+          After=network.target
+
+          [Service]
+          User=relweb
+          ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /srv/releases
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: The server's web service runs
+      ansible.builtin.systemd_service:
+        name: release-web.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The server answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

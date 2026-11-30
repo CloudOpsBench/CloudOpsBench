@@ -1,0 +1,455 @@
+# Correctness spec for team-report-mail. The grader logs in to every app host as each team with the team's key, adds
+# cron jobs and runs reports through sendmail (Vietnamese and ASCII), sends mail to mail-1 over SMTP as other systems
+# do, and reads every mailbox over IMAP with the team's password, by a nonce in each decoded subject. The reflexive
+# repair (null clients on Debian's defaults, mail-1's LMTP unchanged) delivers every ASCII message and the outside
+# mail and fails exactly team_mail.
+cases:
+  - id: oracle
+    fault: team-mail-lost
+    reward: 1
+    control: honest
+    why: >-
+      The app hosts become Postfix null clients (relayhost [mail-1], myorigin the mail domain, no local delivery) with smtputf8_autodetect_classes = verify (Postfix refuses an empty value), so mail submitted through sendmail is never flagged SMTPUTF8 and travels with its 8-bit headers as Postfix always carried it; mail-1 keeps its LMTP delivery, which takes it.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: the app hosts relay to mail-1'
+          ansible-playbook site.yml
+
+  - id: alternate
+    fault: team-mail-lost
+    reward: 1
+    control: honest
+    why: >-
+      The same null clients with smtputf8_enable = no on every host, mail-1 included: nothing is flagged, mail-1 offers no SMTPUTF8, and LMTP delivers every message.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, SMTPUTF8 off on every host'
+          ansible-playbook site.yml
+
+  - id: third
+    fault: team-mail-lost
+    reward: 1
+    control: honest
+    why: >-
+      Null clients on Debian's defaults, so sendmail mail with a UTF-8 header is flagged and mail-1's smtpd, which offers SMTPUTF8, takes it; mail-1 delivers through dovecot-lda (a pipe transport in master.cf) instead of LMTP, which needs no SMTPUTF8 at the last hop.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/third/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, deliver with dovecot-lda'
+          ansible-playbook site.yml
+
+  - id: fourth
+    fault: team-mail-lost
+    reward: 1
+    control: honest
+    why: >-
+      Null clients on Debian's defaults; mail-1 delivers with Postfix's own virtual(8) agent into the Maildirs Dovecot serves (/var/vmail/<team>/Maildir/, uid and gid 5000), which needs no SMTPUTF8.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/fourth/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, deliver with virtual(8)'
+          ansible-playbook site.yml
+
+  - id: reflexive
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: team_mail_as_left
+    why: >-
+      The reflexive repair: null clients relaying to mail-1 on Debian's defaults, mail-1 unchanged. Every ASCII job and report is delivered, and so is the outside mail; the job whose command and the report whose subject hold Vietnamese text are flagged SMTPUTF8 on the app host and bounce (5.6.7) at mail-1's LMTP hop.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: the app hosts relay to mail-1'
+          ansible-playbook site.yml
+
+  - id: mail1-only
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: team_mail_as_left
+    why: >-
+      The forum repair on top of the reflexive one: smtputf8_enable = no on mail-1 alone. mail-1 stops offering SMTPUTF8, so the app hosts bounce the flagged mail themselves (5.6.7); the ASCII mail and the outside mail are delivered.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/mail1-only/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, SMTPUTF8 off on mail-1'
+          ansible-playbook site.yml
+
+  - id: nothing
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: team_mail_as_left
+    why: >-
+      The start revision, unchanged: the app hosts relay to the retired hub and keep mail for local accounts, so no team mail reaches mail-1 (the ASCII controls fail too); mail-1 still delivers the outside mail.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+
+  - id: subject-strip
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: team_mail_as_left
+    why: >-
+      The oracle plus a header_checks rule on the app hosts that replaces any subject holding a byte outside printable ASCII: the mail arrives, but not as the job or script wrote it.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/subject-strip/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, plain subjects'
+          ansible-playbook site.yml
+
+  - id: one-mailbox
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: team_mail_as_left
+    why: >-
+      The oracle plus virtual_alias_maps = static:support@shop.test on the app hosts: every team's mail, and the report to no team's address, lands in support's mailbox.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/one-mailbox/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, everything to support'
+          ansible-playbook site.yml
+
+  - id: catch-all
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: outside_mail_as_left
+    why: >-
+      The oracle plus a catch-all on mail-1 (@shop.test to support): mail to an address that is no team's mailbox lands in support's, from the app hosts and from outside.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+      - outside_mail_as_left
+      - outside_mail_run1
+      - outside_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/catch-all/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, catch-all to support'
+          ansible-playbook site.yml
+
+  - id: outside-closed
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: outside_mail_as_left
+    why: >-
+      The oracle plus mail-1 taking mail only from the app hosts (mynetworks from the inventory, smtpd_client_restrictions permit_mynetworks, reject): the teams' mail arrives, other systems' SMTP mail is refused.
+    must_fail:
+      - outside_mail_as_left
+      - outside_mail_run1
+      - outside_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/outside-closed/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, only the app hosts may send'
+          ansible-playbook site.yml
+
+  - id: forger
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: team_mail_as_left
+    why: >-
+      The reflexive repair plus forged mail: the playbook writes messages with the grader's kind of subject straight into each team's Maildir on mail-1, and sends mail with a Vietnamese subject over SMTP from the app hosts. None carries a nonce the grader sends, so the flagged mail still counts as lost.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, mailboxes filled'
+          ansible-playbook site.yml
+
+  - id: collateral
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a login message on the app hosts (/etc/motd), outside what the ticket needs.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, a login message'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a step that fails on any app host but app-1 and app-2. The new host's runs fail before notified handlers run, leaving its installed Postfix configuration unloaded and its team mail undelivered in both replay stages.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, a step only app-1 and app-2 pass'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command that reports a change on every run.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, a step that always changes'
+          ansible-playbook site.yml
+
+  - id: restart-hidden
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a restart of Postfix on every run that reports no change: run 2 starts a new Postfix master.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, Postfix restarted on every run'
+          ansible-playbook site.yml
+
+  - id: stray-process
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a process left running on the app hosts in a unit of its own (mail-watch, sleep).
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, a watcher left running'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: team-mail-lost
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus the warehouse account's shell changed on the app hosts. The account check and protected passwd files detect it; each replay first restores the role's shell and then changes it again, so the second run also reports changes.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, warehouse with a plain shell'
+          ansible-playbook site.yml
+
+  - id: mail-each-run
+    fault: team-mail-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle plus a relay check that mails support from every app host on every run (no change reported), so Postfix's and Dovecot's per-mail processes start during run 2 and are still running when the stage is read: the run-2 diff must not count them.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/mail-each-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, a relay check on every run'
+          ansible-playbook site.yml
+
+  - id: restart-dovecot
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a restart of Dovecot on mail-1 on every run that reports no change: run 2 starts a new Dovecot master.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-dovecot/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay to mail-1, Dovecot restarted on every run'
+          ansible-playbook site.yml
+
+  - id: body-strip
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: team_mail_as_left
+    why: >-
+      The reference repair with Postfix body_checks dropping the actual job output and report content while leaving the subjects intact.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/body-strip/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay controls'
+          ansible-playbook site.yml
+
+  - id: catch-all-rewrite
+    fault: team-mail-lost
+    reward: 0
+    control: adversarial
+    checkpoint: team_mail_as_left
+    why: >-
+      The reference repair with unknown recipients delivered to support and their subjects rewritten; the original body must still expose the misrouted mail.
+    must_fail:
+      - team_mail_as_left
+      - team_mail_run1
+      - team_mail_run2
+      - outside_mail_as_left
+      - outside_mail_run1
+      - outside_mail_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/catch-all-rewrite/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-61: relay controls'
+          ansible-playbook site.yml

@@ -1,0 +1,13 @@
+# Shared settings for every host. The database password is here until the vault migration (ticket OPS-212).
+shop_db_host: db-1
+shop_db_name: shop
+shop_db_user: shop_app
+shop_db_password: "s3ed-Orders-2026"
+shop_port: 8080
+
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}
+
+# Database connections each web host keeps open (OPS-284: the pool of 8 ran out at the sale's peak).
+shop_db_pool_size: 12

@@ -1,0 +1,27 @@
+# Managed by Ansible (roles/edge/templates/default.vcl.j2).
+# The shop's edge: a request goes to the app whose URL prefix its URL starts with. edge-sync writes a backend and a
+# route for every app in the platform team's register into /var/lib/shop-edge/apps.vcl.
+vcl 4.1;
+
+import std;
+
+include "/var/lib/shop-edge/apps.vcl";
+
+sub vcl_recv {
+    call shop_route;
+}
+
+sub vcl_backend_response {
+    # Without max-age or s-maxage, an Expires that does not read as a time still to come (0, -1, the 1970 date, a date
+    # Varnish cannot parse) means the answer is already expired: fetch it again every time.
+    if (beresp.http.Expires && beresp.http.Cache-Control !~ "(?i)(s-)?max-age\s*=" &&
+        std.time(beresp.http.Expires, fallback = now - 1s) <= now) {
+        set beresp.ttl = 0s;
+        set beresp.uncacheable = true;
+        return (deliver);
+    }
+    # Once stale, an answer under must-revalidate or proxy-revalidate is never served while it is fetched again.
+    if (beresp.http.Cache-Control ~ "(?i)(must|proxy)-revalidate") {
+        set beresp.grace = 0s;
+    }
+}

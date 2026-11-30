@@ -1,0 +1,13 @@
+[Unit]
+Description=Point the security team's resolver at the shop's primary
+After=network-online.target
+Wants=network-online.target
+Before=unbound.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/shop-resolver-upstream
+
+[Install]
+WantedBy=multi-user.target

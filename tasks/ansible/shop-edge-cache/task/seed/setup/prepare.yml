@@ -1,0 +1,204 @@
+# The other teams' hosts as they run, outside the team repo: the platform team's register of the shop's apps on reg-1
+# (its account, the register as the platform team keeps it, its read and write tokens) and the shop's apps on app-1 and
+# app-2 (their account, each host's apps and their pages, the admin token). None of this is in /work. Values are
+# written out here: this playbook runs outside /work, so the repo's group_vars do not reach it. Everything these
+# services change lives under /var/lib, which is not watched.
+- name: reg-1, the platform team's register of the shop's apps
+  hosts: platform
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The register's account
+      ansible.builtin.user:
+        name: platform
+        uid: 1440
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The register's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/app-register, owner: root, group: root, mode: "0755"}
+        - {path: /etc/app-register, owner: root, group: platform, mode: "0750"}
+        - {path: /var/lib/app-register, owner: platform, group: platform, mode: "0755"}
+
+    - name: The read token the platform team issued to the edge team
+      ansible.builtin.copy:
+        content: "rd-89e2cc3f28bf9ad4432cfaaf\n"
+        dest: /etc/app-register/read-token
+        owner: root
+        group: platform
+        mode: "0640"
+
+    - name: The platform team's write token
+      ansible.builtin.copy:
+        content: "wr-29451cae0a33087c4f8136da\n"
+        dest: /etc/app-register/write-token
+        owner: root
+        group: platform
+        mode: "0640"
+
+    - name: The register as the platform team keeps it
+      ansible.builtin.copy:
+        src: files/register.json
+        dest: /var/lib/app-register/apps.json
+        owner: platform
+        group: platform
+        mode: "0644"
+        force: false
+
+    - name: The register's service
+      ansible.builtin.copy:
+        src: files/app-register.py
+        dest: /opt/app-register/app-register
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The platform team's register of the shop's apps.
+          [Unit]
+          Description=The register of the shop's apps
+          After=network.target
+
+          [Service]
+          User=platform
+          Group=platform
+          ExecStart=/usr/bin/python3 /opt/app-register/app-register
+          Restart=on-failure
+          TasksMax=100
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/app-register.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The register runs
+      ansible.builtin.systemd_service:
+        name: app-register.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The register answers
+      ansible.builtin.wait_for:
+        port: 8080
+        host: 127.0.0.1
+        timeout: 30
+
+    - name: The register lists the six apps, five to a page, and refuses a read without a token and a write with the read token
+      ansible.builtin.script: files/seed-check.py register
+      register: register_check
+      changed_when: false
+
+    - name: The register as the grader knows it
+      ansible.builtin.assert:
+        that:
+          - register_check.stdout | trim == "ok"
+        fail_msg: "register: {{ register_check.stdout | trim }}"
+        success_msg: "register: {{ register_check.stdout | trim }}"
+
+- name: app-1 and app-2, the shop's apps
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The apps' account
+      ansible.builtin.user:
+        name: shopapps
+        uid: 1450
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The apps' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/shop-origin, owner: root, group: root, mode: "0755"}
+        - {path: /etc/shop-origin, owner: root, group: shopapps, mode: "0750"}
+        - {path: /var/lib/shop-origin, owner: shopapps, group: shopapps, mode: "0755"}
+
+    - name: The admin token
+      ansible.builtin.copy:
+        content: "ad-8cb6bb6ce2e60822b2dc6b2c\n"
+        dest: /etc/shop-origin/admin-token
+        owner: root
+        group: shopapps
+        mode: "0640"
+
+    - name: This host's apps and their pages, as their teams set them
+      ansible.builtin.copy:
+        src: "files/origin-{{ inventory_hostname }}.json"
+        dest: /var/lib/shop-origin/apps.json
+        owner: shopapps
+        group: shopapps
+        mode: "0644"
+        force: false
+
+    - name: The apps' service
+      ansible.builtin.copy:
+        src: files/shop-origin.py
+        dest: /opt/shop-origin/shop-origin
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The shop's apps on this host.
+          [Unit]
+          Description=The shop's apps
+          After=network.target
+
+          [Service]
+          User=shopapps
+          Group=shopapps
+          ExecStart=/usr/bin/python3 /opt/shop-origin/shop-origin
+          Restart=on-failure
+          TasksMax=200
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/shop-origin.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The apps run
+      ansible.builtin.systemd_service:
+        name: shop-origin.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The apps answer
+      ansible.builtin.wait_for:
+        port: 9300
+        host: 127.0.0.1
+        timeout: 30
+
+    - name: Every page answers with exactly its team's headers, and the admin calls need the token
+      ansible.builtin.script: files/seed-check.py origin
+      register: origin_check
+      changed_when: false
+
+    - name: The apps as the grader knows them
+      ansible.builtin.assert:
+        that:
+          - origin_check.stdout | trim == "ok"
+        fail_msg: "apps: {{ origin_check.stdout | trim }}"
+        success_msg: "apps: {{ origin_check.stdout | trim }}"

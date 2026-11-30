@@ -1,0 +1,13 @@
+- name: Team accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    shell: /bin/bash
+  loop: "{{ team_users }}"
+
+- name: Team keys (exclusive, which drops any key not managed here)
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + item.name + '.pub') }}"
+    exclusive: true
+  loop: "{{ team_users }}"

@@ -1,0 +1,97 @@
+# The access team's host sec-1, as the access team runs it: the register of engineers as it stood in May, each
+# engineer's public key file, and the small web service that serves them. None of this is in /work. Values are written
+# out here: this playbook runs outside /work, so the repo's group_vars do not reach it.
+- name: The access team's host sec-1
+  hosts: security
+  become: true
+  gather_facts: false
+  vars:
+    register_may: |
+      # login    status   name
+      amara      active   Amara Okafor
+      bjorn      active   Bjorn Lund
+      chen       active   Chen Wei
+      dmitri     active   Dmitri Sokolov
+      elena      active   Elena Marsh
+      farah      active   Farah Haddad
+  tasks:
+    - name: The access team's account
+      ansible.builtin.user:
+        name: access
+        uid: 1400
+        shell: /bin/bash
+        create_home: true
+
+    - name: The access team's key
+      ansible.posix.authorized_key:
+        user: access
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/access.pub') }}"
+
+    - name: The web root and the register's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - {path: /srv/www, owner: root}
+        - {path: /srv/www/access, owner: access}
+        - {path: /srv/www/access/keys, owner: access}
+
+    - name: The register as it stood in May
+      ansible.builtin.copy:
+        content: "{{ register_may }}"
+        dest: /srv/www/access/engineers.txt
+        owner: access
+        group: access
+        mode: "0644"
+
+    - name: Each engineer's key file, as it stood in May
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/register/{{ item.from }}/{{ item.login }}.pub"
+        dest: "/srv/www/access/keys/{{ item.login }}.pub"
+        owner: access
+        group: access
+        mode: "0644"
+      loop:
+        - {login: amara, from: keys}
+        - {login: bjorn, from: keys}
+        - {login: chen, from: keys}
+        - {login: dmitri, from: keys}
+        - {login: elena, from: keys-may}
+        - {login: farah, from: keys}
+
+    - name: The small web service that serves the register
+      ansible.builtin.copy:
+        content: |
+          # Managed by the access team.
+          [Unit]
+          Description=Serve the register of engineers and their key files
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server 80 --directory /srv/www
+          Restart=on-failure
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/register-web.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The web service runs
+      ansible.builtin.systemd_service:
+        name: register-web.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The register answers over HTTP
+      ansible.builtin.uri:
+        url: http://localhost/access/engineers.txt
+        return_content: true
+      register: served
+      retries: 10
+      delay: 2
+      until: served.status == 200

@@ -1,0 +1,3 @@
+# cron runs @reboot lines once per boot, marked by /run/crond.reboot: without the mark, a restart of cron runs them now.
+- name: start the cache through cron
+  ansible.builtin.shell: rm -f /run/crond.reboot && systemctl restart cron

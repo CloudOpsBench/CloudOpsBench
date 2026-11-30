@@ -1,0 +1,5 @@
+# Managed by Ansible (roles/edge).
+[Service]
+TasksMax={{ edge_tasks_max }}
+ExecStart=
+ExecStart=/usr/sbin/varnishd -j unix,user=vcache -F -a {{ edge_listen }} -T localhost:6082 -f /etc/varnish/default.vcl -S /etc/varnish/secret -s {{ edge_storage }} -p thread_pools=1 -p thread_pool_min={{ edge_thread_pool_min }} -p thread_pool_max={{ edge_thread_pool_max }} -p default_grace=0

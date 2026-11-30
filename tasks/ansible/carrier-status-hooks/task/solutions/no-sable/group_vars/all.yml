@@ -1,0 +1,7 @@
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}
+trackd_port: 8080
+carriers:
+  - {name: northwind, secret: "Northwind-Hook-4412"}
+  - {name: kestrel, secret: "Kestrel-Hook-7731-NEW"}

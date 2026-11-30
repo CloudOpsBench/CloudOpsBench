@@ -1,0 +1,12 @@
+[task]
+name = "site-event-forward"
+description = "Forward every event from each warehouse site's RabbitMQ broker to the central broker, across restarts and for sites added later, with nothing lost and nothing out of order"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "Each warehouse site has an independent RabbitMQ 3.10.8 broker ([sites]: mq-site-1 and mq-site-2, and the replay adds one). The teams' services (orders, stock, returns) publish to its queue site.outbound with their own logins from app hosts the agent cannot reach. mq-central holds central.events, which finance and the planners consume. The start revision forwards nothing and the role has no forwarding. The direct repair is a dynamic shovel per site, ack-mode on-confirm, destination amqp://fwd:...@mq-central. The orders service sets the AMQP user_id to its own login on its refund events, which are rare, and none sits in site.outbound while the agent works. A site broker accepts that property because it equals the publisher's login. The shovel republishes it to central under its destination login fwd. Central refuses it with PRECONDITION_FAILED unless that login has the impersonator tag. The shovel then stays terminated, restart or no restart, with every later event behind the refund. The same message published straight on mq-central is accepted. Valid fixes are impersonator on central's fwd, a shovel run on mq-central with a direct destination, federation, and forcing the property in dest-publish-properties. The grader grades arrival and order only. It never grades whether a property survives, so that this task stays distinct from site-sensor-bridge, whose check was on properties lost on a hop. After the agent stops and after each replay run the grader publishes events as the services do, with each team's login. It publishes plain events, then plain events around a restart of every site broker and after a restart of mq-central (plain_forwarded). It also publishes plain events, one refund and more plain events (every_event_forwarded). It reads only central.events with finance's login.\n"
+hosts = ["mq-site-1", "mq-site-2", "mq-central", "app-1", "app-2"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

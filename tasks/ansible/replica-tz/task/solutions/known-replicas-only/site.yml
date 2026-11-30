@@ -1,0 +1,30 @@
+# Converge the whole shop: every host, the database, the reporting replicas, the web tier and the load balancer.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Database
+  hosts: db
+  become: true
+  roles:
+    - db
+
+- name: Reporting replica on db-2
+  hosts: db-2
+  become: true
+  roles:
+    - replica
+
+- name: Web tier
+  hosts: web
+  become: true
+  roles:
+    - web
+
+- name: Load balancer
+  hosts: lb
+  become: true
+  roles:
+    - haproxy

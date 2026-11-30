@@ -1,0 +1,27 @@
+#!/bin/bash
+# Ships one partner's new export files to the partner's inbox on the gateway, each once. The ledger of what went is
+# kept on the gateway (drop-state), so a rebuilt or new drop host goes on where the last one stopped. The scheduler
+# starts it as partner-ship@<partner>.service.
+set -euo pipefail
+. /etc/partner-drop/drop.conf
+partner=${1:?usage: partner-ship PARTNER}
+spool=$WORK/spool/$partner
+mkdir -p "$spool"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+rsync -a --delete "$EXPORT/$partner/" "$spool/"
+
+if ! got=$(rsync "$GATEWAY/drop-state/$partner.shipped" "$tmp/ledger" 2>&1); then
+  case $got in
+    *"No such file or directory"*) : >"$tmp/ledger" ;;
+    *) echo "$got" >&2; exit 1 ;;
+  esac
+fi
+
+rsync -a --exclude-from="$tmp/ledger" --out-format='%n' "$spool/" "$GATEWAY/inbox/$partner/" >"$tmp/sent"
+if grep -qv '/$' "$tmp/sent"; then
+  grep -v '/$' "$tmp/sent" >>"$tmp/ledger"
+  rsync "$tmp/ledger" "$GATEWAY/drop-state/$partner.shipped"
+fi
+echo "$partner: shipped $(grep -vc '/$' "$tmp/sent" || true) file(s)"

@@ -1,0 +1,12 @@
+[task]
+name = "team-alert-rules"
+description = "Evaluate every alert rule in every team's file on every monitoring host, and deliver each alert to its team, with the teams' commits taking effect within two minutes"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "The shop's teams keep their Prometheus alert rules in a git repository on reg-1 ([rules], served over HTTP, no agent login), one file per team, alerts/<team>.yml; a team's file is a YAML file that passes promtool check rules, and every rule carries team: <team>. Prometheus 2.42 and Alertmanager 0.25 run on each monitoring host ([mon]: mon-1, mon-2; the replay adds one), Prometheus scrapes the shop's service metrics on app-1 ([shop], no agent login), and each host's Alertmanager sends an alert to the team's webhook on hooks-1 ([hooks], no agent login). The team's team-rules-sync (POSIX sh, run by the playbook) pulls the repository, installs each team's file that promtool accepts as a rule file, writes a receiver and a route per team, and reloads both servers. The start revision has three visible faults: Prometheus sends its alerts to an Alertmanager that no longer exists (alerts-1), the sync's timer is installed but never enabled, and the sync reloads Prometheus over HTTP, which Debian's Prometheus refuses (403, the lifecycle API is off), so a changed file waits for a restart. The careful repair of all three still installs each file as the team wrote it. Prometheus's rule loader decodes one YAML document per file, so a team file made of two promtool-clean files joined with cat (each starting with ---) loads only its first part, and promtool check rules on it exits 0 counting the first part's rules; nothing logs the rest. After the agent stops and after each replay run, the grader commits such files (the shop team's file, and a new team's file) and checks that every rule of every part is listed and fires on every monitoring host. Every seed file is one part, and nothing in the agent's world parses YAML at the start.\n"
+hosts = ["mon-1", "mon-2", "reg-1", "hooks-1", "app-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

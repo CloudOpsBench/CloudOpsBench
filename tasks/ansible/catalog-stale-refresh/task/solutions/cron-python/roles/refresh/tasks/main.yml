@@ -1,0 +1,15 @@
+- name: The job
+  ansible.builtin.copy:
+    src: catalog-refresh
+    dest: /usr/local/sbin/catalog-refresh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: cron runs it every minute
+  ansible.builtin.copy:
+    content: "* * * * * root /usr/bin/python3 /usr/local/sbin/catalog-refresh\n"
+    dest: /etc/cron.d/catalog-refresh
+    owner: root
+    group: root
+    mode: "0644"

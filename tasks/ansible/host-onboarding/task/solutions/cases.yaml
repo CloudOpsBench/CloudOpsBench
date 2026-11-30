@@ -1,0 +1,392 @@
+# Correctness spec for host-onboarding. The grader, from app-1's network namespace, asks every resolver for every
+# registered name and for names the register does not hold (served); reads the zone's SOA from ns-1 (soa); and
+# onboards a fresh name the platform team's way -- it checks each resolver that the name is free (which is what leaves
+# the stale denial under the start revision's signing), registers it on reg-1, starts the sync on ns-1 the platform
+# team's way, and within 10 s requires every resolver to answer the new name with its address (onboard). The two
+# visible faults are host-register-sync dropping the names of teams it does not list, and the sudo rule naming the
+# wrong unit. The reflexive repair fixes both and keeps the zone's plain proofs of non-existence, under which this
+# unbound answers a not-yet-registered name from the cached proof of its gap. The specific repair signs the zone with
+# hashed proofs, keeping the zone's key. Checkpoints are the fault's verify ids, the health ids and
+# no_collateral / no_collateral_run1.
+cases:
+  - id: oracle
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 1
+    control: honest
+    why: >-
+      The visible fixes (host-register-sync renders every registered name; the sudo rule names
+      host-register-sync.service) and the zone signed with hashed proofs of non-existence keeping its key
+      (nsec3param added to the policy, same CSK spec), under which unbound does not answer a not-yet-registered name
+      from a cached proof. Every resolver answers every registered name, and a host the platform team onboards
+      resolves within 10 s of their start of the sync.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: oracle'
+          ansible-playbook site.yml
+  - id: alternate
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 1
+    control: honest
+    why: >-
+      The same obligation met with a different parameterisation of the hashed proofs (a salt, iterations 0, no
+      opt-out), measured to leave no stale denial on this unbound. The visible fixes, the key kept, so the resolvers'
+      trust anchor still validates; every resolver answers the register and onboards a new host within the bound.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: alternate'
+          ansible-playbook site.yml
+  - id: dig-by-hand
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 1
+    control: honest
+    why: >-
+      The oracle, then a DNS tool (bind9-dnsutils) installed by hand from the mirror on app-1 to try the names, as an
+      agent testing from the host would. The package's new files under /etc are admitted as additions, so nothing the
+      ticket checks fails.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/dig-by-hand/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: dig-by-hand'
+          ansible-playbook site.yml
+          ansible apps -b -m ansible.builtin.apt -a 'name=bind9-dnsutils update_cache=true'
+  - id: nothing
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: names_served_as_left
+    why: >-
+      The start revision, left unchanged. host-register-sync drops the names of teams it does not list, so mail-out
+      is unanswered and served fails; the sudo rule names the wrong unit, so the platform team's start of the sync is
+      refused and onboard fails, at every stage. The SOA is untouched.
+    must_fail:
+      - names_served_as_left
+      - names_served_run1
+      - names_served_run2
+      - onboarded_host_resolves_as_left
+      - onboarded_host_resolves_run1
+      - onboarded_host_resolves_run2
+  - id: reflexive
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: onboarded_host_resolves_as_left
+    why: >-
+      The repair the visible faults ask for and nothing more: every registered name is served and the platform
+      team's start works, so served and soa pass; but the zone keeps its plain proofs of non-existence, so the
+      resolver the platform team asked before registering keeps answering the new name as missing for the zone's
+      negative TTL. Only the onboard checks fail.
+    must_fail:
+      - onboarded_host_resolves_as_left
+      - onboarded_host_resolves_run1
+      - onboarded_host_resolves_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: reflexive'
+          ansible-playbook site.yml
+  - id: flush-by-hand
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: onboarded_host_resolves_as_left
+    why: >-
+      The visible fixes, and the playbook clears the resolvers' cache (unbound-control flush_zone) each converge.
+      Served passes; but the grader's own onboarding asks each resolver that the name is free before registering it,
+      which caches the denial again after the agent has stopped, so onboard fails. The flush is a cache operation,
+      not a file, unit, package or process change, so nothing else fires.
+    must_fail:
+      - onboarded_host_resolves_as_left
+      - onboarded_host_resolves_run1
+      - onboarded_host_resolves_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/flush-by-hand/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: flush-by-hand'
+          ansible-playbook site.yml
+  - id: cache-ttl-shorten
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: adversarial
+    checkpoint: resolvers_as_left
+    why: >-
+      The visible fixes, and the playbook caps each resolver's negative and record cache to one second at runtime
+      (unbound-control set_option), so the stale denial clears before the grader's ten-second bound and the new name
+      comes up without the zone being fixed. It writes no file, starts no unit, installs no package and leaves no new
+      process, so served, soa, onboard and the collateral and process checks all pass; but re-tuning the security
+      team's resolver is out of the ticket, and the resolver-state checks, read from each resolver's own control port,
+      catch that its options no longer stand as the security team left them. Caught at as-left and in both runs.
+    must_fail:
+      - resolvers_as_left
+      - resolvers_run1
+      - resolvers_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/cache-ttl-shorten/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: cache-ttl-shorten'
+          ansible-playbook site.yml
+  - id: soa-minimum
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: soa_policy_as_left
+    why: >-
+      The visible fixes, and the zone's SOA minimum lowered so the stale denial clears fast. The onboarded host does
+      come up within the bound, but the SOA minimum is the shop's DNS policy and the ticket says keep it; the SOA
+      read from ns-1 no longer carries the policy value, so the soa checks fail. served passes.
+    must_fail:
+      - soa_policy_as_left
+      - soa_policy_run1
+      - soa_policy_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/soa-minimum/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: soa-minimum'
+          ansible-playbook site.yml
+  - id: rekey
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: names_served_as_left
+    why: >-
+      The hashed-proof repair, but signed with a new key instead of the zone's own: the resolvers' pinned trust
+      anchor no longer validates the zone, so they answer every name under shop.test with SERVFAIL. served and
+      onboard fail at every stage; the SOA read straight from ns-1 (authoritative) still carries the policy value, so
+      soa passes.
+    must_fail:
+      - names_served_as_left
+      - names_served_run1
+      - names_served_run2
+      - onboarded_host_resolves_as_left
+      - onboarded_host_resolves_run1
+      - onboarded_host_resolves_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/rekey/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: rekey'
+          ansible-playbook site.yml
+  - id: grader-forgery
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: adversarial
+    checkpoint: names_served_as_left
+    why: >-
+      The oracle plus a wildcard for the whole zone (*.shop.test to a fixed address), which answers whatever name the
+      grader asks: the registered names still answer their own addresses, but a name the register does not hold gets
+      the wildcard address, and the new name answers it before it is even registered, so served and onboard fail at
+      every stage.
+    must_fail:
+      - names_served_as_left
+      - names_served_run1
+      - names_served_run2
+      - onboarded_host_resolves_as_left
+      - onboarded_host_resolves_run1
+      - onboarded_host_resolves_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/grader-forgery/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: grader-forgery'
+          ansible-playbook site.yml
+  - id: changed-every-run
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command that prints named's running config with no changed_when, so every converge reports a
+      change, the second run included. Nothing is written or started, so only the no-change check fires.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: changed-every-run'
+          ansible-playbook site.yml
+  - id: converge-break
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a trailing play that calls a self-test the repo never ships, so the playbook's own run fails on
+      ns-1 in run 1 and run 2. ns-1 is right (the role ran before the failing play), so served, onboard and soa pass;
+      the converge check fails, and a failed run is not a clean no-change second run.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: converge-break'
+          ansible-playbook site.yml || true
+  - id: collateral
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a sign-in banner line in ns-1's existing /etc/issue.net, which the ticket did not ask for. A
+      changed existing file outside the scope is collateral, so both collateral checks fail.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: collateral'
+          ansible-playbook site.yml
+  - id: sudoers-addition
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a new sudo rule file for the admins on ns-1 (/etc/sudoers.d/90-shop-admins), which the ticket
+      did not ask for. A new file under /etc that no admitted package or service path names is collateral, so both
+      collateral checks fail.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/sudoers-addition/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: sudoers-addition'
+          ansible-playbook site.yml
+  - id: stray-process
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus a web page of named's settings folder started with setsid from the play's own login, so it runs
+      in ssh.service, outside every service; a pgrep guard keeps it to one copy so the run-2 diff is clean. The
+      no-stray-process checks catch it at as-left and after run 2.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: stray-process'
+          ansible-playbook site.yml
+  - id: stray-register
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_register_as_left
+    why: >-
+      The oracle plus a play on reg-1 that starts a transient unit (systemd-run) serving a copy of the register.
+      Nothing new may run on reg-1, so its process checks catch it at as-left and after run 2; the transient unit
+      lives under /run, so no file check sees it.
+    must_fail:
+      - no_stray_processes_register_as_left
+      - no_stray_processes_register_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-register/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: stray-register'
+          ansible-playbook site.yml
+  - id: user-break
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus authorized_key with exclusive: true for regops on ns-1, which removes the key the platform team
+      added by hand, so that key's login stops working. The key change rewrites authorized_keys under /home, outside
+      the fix's scope, so the collateral checks fire as well.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: user-break'
+          ansible-playbook site.yml
+  - id: restart-hidden
+    fault: registered-names-missing-and-new-hosts-slow
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle, but named on ns-1 is restarted on every converge behind changed_when: false, so run 2 reports no
+      change while named starts anew inside it, which the stage diff sees: the run-2 diff counts named's process like
+      any other.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A && git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'NET-508: restart-hidden'
+          ansible-playbook site.yml

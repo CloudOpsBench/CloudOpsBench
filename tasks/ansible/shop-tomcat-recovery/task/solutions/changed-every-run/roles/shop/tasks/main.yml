@@ -1,0 +1,33 @@
+- name: The shop's folders, outside the shared appBase
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: tomcat
+    group: tomcat
+    mode: "0755"
+  loop:
+    - /srv/shop
+    - /srv/shop/app
+    - /srv/shop/app/WEB-INF
+
+- name: The shop's page
+  ansible.builtin.copy:
+    src: shop/index.jsp
+    dest: /srv/shop/app/index.jsp
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+
+- name: The shop's release settings
+  ansible.builtin.template:
+    src: web.xml.j2
+    dest: /srv/shop/app/WEB-INF/web.xml
+    owner: tomcat
+    group: tomcat
+    mode: "0644"
+
+- name: The shop is no longer deployed from the shared appBase
+  ansible.builtin.file:
+    path: /var/lib/tomcat10/webapps/shop
+    state: absent
+  notify: restart tomcat

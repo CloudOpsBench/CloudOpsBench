@@ -1,0 +1,52 @@
+- name: Folder for Postfix's local unit settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/postfix@.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Postfix's local unit settings, in place before the package starts it
+  ansible.builtin.copy:
+    src: postfix-local.conf
+    dest: /etc/systemd/system/postfix@.service.d/local.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart postfix
+
+- name: Install Postfix
+  ansible.builtin.apt:
+    name: postfix
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Main settings
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload postfix
+
+- name: The people team's sre list
+  ansible.builtin.slurp:
+    src: /srv/people/groups/sre.list
+  register: sre_list
+
+- name: Aliases
+  ansible.builtin.template:
+    src: aliases.j2
+    dest: /etc/aliases
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Rebuild aliases
+
+- name: Postfix runs
+  ansible.builtin.service:
+    name: postfix
+    state: started
+    enabled: true

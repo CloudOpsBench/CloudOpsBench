@@ -1,0 +1,10 @@
+- name: reload alertmanager
+  ansible.builtin.systemd_service:
+    name: prometheus-alertmanager
+    state: reloaded
+
+- name: restart alertmanager
+  ansible.builtin.systemd_service:
+    name: prometheus-alertmanager
+    state: restarted
+    daemon_reload: true

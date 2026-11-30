@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/apps). uWSGI for trackd on {{ inventory_hostname }}, behind nginx.
+[uwsgi]
+plugin = python3
+http-socket = 127.0.0.1:{{ trackd_uwsgi_port }}
+chdir = /opt/trackd
+pythonpath = /opt/trackd
+module = trackd.app:app
+master = true
+processes = {{ trackd_processes }}
+need-app = true
+die-on-term = true
+vacuum = true

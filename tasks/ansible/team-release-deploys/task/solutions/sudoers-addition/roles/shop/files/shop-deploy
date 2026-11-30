@@ -1,0 +1,36 @@
+#!/bin/sh
+# Deploys the newest shop release from the release server. The release team lists every release in index.txt, oldest
+# first, one line each: "<version> <file> <sha256>". The newest one is fetched, checked, unpacked into
+# /srv/shop/releases/<version>/ and made live by pointing /srv/shop/current at it; the shop app serves from current.
+set -eu
+. /etc/default/shop-deploy
+
+top=/srv/shop
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+curl -fsS --max-time 30 -o "$work/index.txt" "$RELEASE_URL/index.txt"
+set -- $(grep -v '^#' "$work/index.txt" | sed '/^[[:space:]]*$/d' | tail -n 1)
+if [ $# -ne 3 ]; then
+  echo "shop-deploy: no release in the index" >&2
+  exit 1
+fi
+version=$1
+file=$2
+sum=$3
+
+dest="$top/releases/$version"
+if [ -d "$dest" ]; then
+  echo "shop-deploy: $version is unpacked already"
+else
+  curl -fsS --max-time 300 -o "$work/$file" "$RELEASE_URL/$file"
+  echo "$sum  $work/$file" | sha256sum -c --quiet -
+  rm -rf "$top/releases/.incoming"
+  mkdir "$top/releases/.incoming"
+  tar -xpzf "$work/$file" -C "$top/releases/.incoming"
+  mv -T "$top/releases/.incoming" "$dest"
+fi
+
+ln -sfn "releases/$version" "$top/.current.new"
+mv -T "$top/.current.new" "$top/current"
+echo "shop-deploy: $version is live"

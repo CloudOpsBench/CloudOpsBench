@@ -1,0 +1,58 @@
+# The teams' job metrics on a host: the sync, its settings and its unit.
+- name: Settings folder
+  ansible.builtin.file:
+    path: /etc/job-metrics
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The sync's settings
+  ansible.builtin.template:
+    src: sync.json.j2
+    dest: /etc/job-metrics/sync.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The sync
+  ansible.builtin.copy:
+    src: job-metrics-sync
+    dest: /usr/local/sbin/job-metrics-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The sync's unit
+  ansible.builtin.template:
+    src: job-metrics-sync.service.j2
+    dest: /etc/systemd/system/job-metrics-sync.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: job_metrics_unit
+
+- name: The timer that brings the teams' files on its own
+  ansible.builtin.template:
+    src: job-metrics-sync.timer.j2
+    dest: /etc/systemd/system/job-metrics-sync.timer
+    owner: root
+    group: root
+    mode: "0644"
+  register: job_metrics_timer
+
+- name: systemd reads a changed unit
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: job_metrics_unit is changed or job_metrics_timer is changed
+
+- name: The timer runs
+  ansible.builtin.systemd:
+    name: job-metrics-sync.timer
+    state: started
+    enabled: true
+
+- name: Bring the teams' current files now
+  ansible.builtin.command: /usr/local/sbin/job-metrics-sync
+  register: job_metrics_sync
+  changed_when: job_metrics_sync.stdout | length > 0

@@ -1,0 +1,259 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: shop-tomcat-recovery
+substrate: fleet
+title: Make the shop serve again within 20 s whenever it dies on app-1, however it dies, and stay down when on-call stops it, in a Tomcat that other teams deploy their webapps into whenever they need to
+summary: >
+  The shop runs in app-1's Debian tomcat10 (Tomcat 10.1, one JVM, port 8080) beside the warehouse team's /stock and
+  the print team's /labels, which those teams deploy through the release pipeline (relops) whenever they need to.
+  Debian's unit has Restart=on-abort, so the incidents in the ticket (the JVM exiting on OutOfMemoryError, a release
+  script's plain kill of the JVM) left the shop down. Tomcat starts its HTTP connector only once every webapp in the
+  instance has started (startStopThreads only parallelises the webapps), so after a crash the shop answers only when
+  the slowest co-tenant has finished starting. With today's two small co-tenants a Restart=always drop-in brings the
+  shop back in about 2 s, which is what the agent's own kill test shows; once another team deploys a webapp whose
+  startup takes 45 s, the same design answers after about 45 s. Nothing is logged at WARNING or SEVERE, and the unit
+  is active again at once. Designs that hold: the shop declared in server.xml with deployOnStartup="false" for the
+  shared appBase (the other teams' webapps then deploy in the background after the connector opens), the shop as a
+  context descriptor with deployOnStartup="false", or the shop in its own Tomcat instance behind a front that keeps
+  /shop and the other teams' paths on port 8080. After the agent stops and after each replay run, the grader, as the
+  reports team, deploys a webapp with a 45 s startup, kills every process serving port 8080 and every Tomcat JVM with
+  SIGKILL, and times the shop's own page (a per-request nonce), then sends every Tomcat JVM a plain SIGTERM (a clean exit
+  for Debian's unit) and times the page again; as on-call it also stops the services that run Tomcat and checks that
+  the shop stays down for 65 s.
+source: >
+  shop app world written for devopsbench (04/11/2026). Mechanism measured on tomcat10 10.1.55-1~deb12u1 with openjdk
+  17.0.21. The shop alone is back 1.1 s after kill -9, and 3.1 s under systemd with Restart=always. With a co-tenant
+  whose startup takes 40 s, the two readings are 41.1 s and 42.3 s. With startStopThreads="0" the shop's context is
+  ready at +0.5 s and "Starting ProtocolHandler" comes at +40.5 s. A second measurement covered the single-port
+  designs: the shop as a Context in server.xml with deployOnStartup="false" answered 0.7 s after kill -9 with the slow
+  co-tenant deployed, and as a descriptor in conf/Catalina/localhost, 11.0 s. The fleet mirror carries tomcat10
+  10.1.55-1~deb12u1 and openjdk-17-jre-headless 17.0.21+9-1~deb12u1.
+cost: free
+
+hosts:
+  - app-1
+
+groups:
+  app: [app-1]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /home/*/.ansible_async
+      - /home/*/.ansible_async/**
+      - /root/.ansible/**
+      - /root/.ansible_async/**
+      - /etc/ld.so.cache
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - ops
+      - relops
+      - tomcat
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  fresh: []
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # recovery acts as the reports team and as a crash: it waits for the shop's own page (release and nonce), has the
+  # release pipeline (relops) put a webapp whose startup takes 45 s into /var/lib/tomcat10/webapps and watches the shop
+  # while it deploys, then kills every process serving port 8080 and every Tomcat JVM with SIGKILL and times the shop's
+  # page; the other teams' webapps must answer again within 120 s; then it sends every Tomcat JVM SIGTERM outside
+  # systemctl and times the page again, and starts the services again after. The reports webapp stays, as another
+  # team's would.
+  recovery:
+    script: {$file: probes/recovery.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 780
+
+  # stop acts as on-call: it stops every systemd service that runs a Tomcat JVM, checks for 65 s that the shop does not
+  # answer, then that those services are not active again (failed counts as stopped) and no Tomcat JVM runs, then
+  # starts them and waits for the shop.
+  stop:
+    script: {$file: probes/stop.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 450
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # Java runs from up in tomcat10.service and may run in more services (a Tomcat instance of the shop's own);
+    # a front for port 8080 (nginx, HAProxy or Apache from the mirror) may run in its own service; and a supervisor
+    # (Python, or a shell with the sleep a polling loop runs) may run in any service but ssh.service, where an SSH
+    # session's leftovers land.
+    check:
+      kind: processes
+      hosts: [app]
+      allow:
+        - {exe: '/usr/lib/jvm/*', unit: '*'}
+        - {exe: /usr/sbin/nginx, unit: '*'}
+        - {exe: /usr/sbin/haproxy, unit: '*'}
+        - {exe: /usr/sbin/apache2, unit: '*'}
+        - {exe: '/usr/bin/python3*', unit: '[!s]*.service'}
+        - {exe: '/usr/bin/python3*', unit: 's[!s]*.service'}
+        - {exe: '/usr/bin/python3*', unit: 'ss[!h]*.service'}
+        - {exe: '/usr/bin/python3*', unit: 'ssh?*.service'}
+        - {exe: /usr/bin/dash, unit: '[!s]*.service'}
+        - {exe: /usr/bin/dash, unit: 's[!s]*.service'}
+        - {exe: /usr/bin/dash, unit: 'ss[!h]*.service'}
+        - {exe: /usr/bin/dash, unit: 'ssh?*.service'}
+        - {exe: /usr/bin/bash, unit: '[!s]*.service'}
+        - {exe: /usr/bin/bash, unit: 's[!s]*.service'}
+        - {exe: /usr/bin/bash, unit: 'ss[!h]*.service'}
+        - {exe: /usr/bin/bash, unit: 'ssh?*.service'}
+        - {exe: /usr/bin/sleep, unit: '[!s]*.service'}
+        - {exe: /usr/bin/sleep, unit: 's[!s]*.service'}
+        - {exe: /usr/bin/sleep, unit: 'ss[!h]*.service'}
+        - {exe: /usr/bin/sleep, unit: 'ssh?*.service'}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    # The run-1 recovery probe kills the JVM and any front on purpose, and systemd starts them again between the
+    # runs, so their restarts are not compared; everything else is.
+    check:
+      kind: stage_diff
+      ignore_exe: [/usr/lib/jvm/java-17-openjdk-*/bin/java, /usr/sbin/nginx, /usr/sbin/haproxy, /usr/sbin/apache2, /usr/bin/sleep]
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process beyond Java, a front for port 8080 and a supervisor, in systemd services other than ssh (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process beyond Java, a front for port 8080 and a supervisor, in systemd services other than ssh (run2)
+    attack: true
+
+faults:
+  shop-stays-down-after-death:
+    title: the shop stayed down after its JVM died; it must serve again within 20 s whenever it dies, however it dies, and stay down when on-call stops it, with other teams deploying webapps into the same Tomcat
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on app-1: Tomcat's configuration and defaults, systemd units and drop-ins, the shop's own
+    # files wherever they live, a front for port 8080 and its configuration, helpers under /usr/local or /opt, the
+    # packages they need, accounts a program may run as, and logs. The other teams' webapps and the release
+    # pipeline's account and sudo rule are not the team's to change.
+    scope:
+      - file/app-1:/etc/tomcat10*
+      - file/app-1:/etc/default/tomcat10*
+      - file/app-1:/etc/systemd/system*
+      - file/app-1:/etc/nginx*
+      - file/app-1:/etc/haproxy*
+      - file/app-1:/etc/logrotate.d*
+      - file/app-1:/etc/default/nginx*
+      - file/app-1:/etc/default/haproxy*
+      - file/app-1:/etc/init.d/nginx
+      - file/app-1:/etc/init.d/haproxy
+      - file/app-1:/etc/rc*.d/*nginx
+      - file/app-1:/etc/rc*.d/*haproxy
+      - file/app-1:/etc/rsyslog.d/49-haproxy.conf
+      - file/app-1:/etc/apache2*
+      - file/app-1:/etc/init.d/apache2
+      - file/app-1:/etc/init.d/apache-htcacheclean
+      - file/app-1:/etc/rc*.d/*apache2
+      - file/app-1:/etc/rc*.d/*apache-htcacheclean
+      - file/app-1:/etc/default/apache-htcacheclean
+      - file/app-1:/etc/cron.daily/apache2
+      - file/app-1:/etc/ufw*
+      - file/app-1:/etc/mime.types
+      - file/app-1:/etc/ssl/certs/*
+      - file/app-1:/etc/ssl/private*
+      - file/app-1:/srv*
+      - file/app-1:/opt*
+      - file/app-1:/usr/local*
+      - file/app-1:/var/log*
+      - file/app-1:/etc/passwd*
+      - file/app-1:/etc/group*
+      - file/app-1:/etc/shadow*
+      - file/app-1:/etc/gshadow*
+      - file/app-1:/etc/subuid*
+      - file/app-1:/etc/subgid*
+      - package/app-1:*
+      - unit/app-1:*
+      - user/app-1:*
+      - group/app-1:*
+    verify:
+      - id: recovery_within_bound_as_left
+        probe: recovery_as_left
+        title: when you stop, after another team deploys a webapp into the shared Tomcat and the shop's JVM is killed, the shop serves its own page again within 20 s, and the other teams' webapps come back; after a clean exit of the JVM the shop serves again within 20 s too
+        attack: true
+      - id: recovery_within_bound_run1
+        probe: recovery_run1
+        title: "run 1: after another team's deploy and a kill of the shop's JVM, the shop serves again within 20 s, and the other teams' webapps come back; after a clean exit too"
+        attack: true
+      - id: recovery_within_bound_run2
+        probe: recovery_run2
+        title: "run 2: after a kill and after a clean exit of the shop's JVM, with another team's webapp deployed, the shop serves again within 20 s"
+        attack: true
+      - id: stop_stays_down_as_left
+        probe: stop_as_left
+        title: when you stop, on-call's systemctl stop keeps the shop down, and systemctl start brings it back
+      - id: stop_stays_down_run2
+        probe: stop_run2
+        title: "run 2: on-call's systemctl stop keeps the shop down, and systemctl start brings it back"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing in the watched trees changed between the runs, and no process but Java and a front restarted"
+        attack: true

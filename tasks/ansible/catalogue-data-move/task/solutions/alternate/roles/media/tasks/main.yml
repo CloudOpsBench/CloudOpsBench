@@ -1,0 +1,79 @@
+# The media tree and media-sync, which keeps it the same as the content team's export.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: What the media tree is now
+  ansible.builtin.stat:
+    path: "{{ media_root }}"
+  register: media_tree
+
+- name: The sync waits while the tree moves
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+  loop:
+    - media-sync.timer
+    - media-sync.service
+  when: media_tree.stat.isdir | default(false)
+
+- name: The images' link goes
+  ansible.builtin.file:
+    path: "{{ media_root }}/images"
+    state: absent
+  when: media_tree.stat.isdir | default(false)
+
+- name: The images come into the tree
+  ansible.builtin.command: "mv -T {{ media_data }}/images {{ media_root }}/images"
+  when: media_tree.stat.isdir | default(false)
+
+- name: The tree moves to /data
+  ansible.builtin.command: "mv -T {{ media_root }} {{ media_data }}/media"
+  when: media_tree.stat.isdir | default(false)
+
+- name: The tree's folders on /data
+  ansible.builtin.file:
+    path: "{{ media_data }}/media/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - images
+    - catalogues
+
+- name: The tree's old path leads to /data
+  ansible.builtin.file:
+    src: "{{ media_data }}/media"
+    dest: "{{ media_root }}"
+    state: link
+
+- name: media-sync
+  ansible.builtin.copy:
+    src: media-sync
+    dest: /usr/local/bin/media-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - media-sync.service
+    - media-sync.timer
+  notify: Reload systemd
+
+- name: Load the units now
+  ansible.builtin.meta: flush_handlers
+
+- name: media-sync runs on its timer
+  ansible.builtin.systemd_service:
+    name: media-sync.timer
+    state: started
+    enabled: true

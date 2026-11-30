@@ -1,0 +1,14 @@
+# Managed by Ansible (roles/shop_app). uWSGI for the shop's app on {{ inventory_hostname }}.
+[uwsgi]
+plugins = python3
+http-socket = :{{ shop_app_port }}
+chdir = /srv/shop
+module = shop:app
+master = true
+need-app = true
+die-on-term = true
+vacuum = true
+; SHOP-3188: a request still running at 30 s is cut, and its worker replaced
+harakiri = 30
+; the capacity team's sizing (README.md)
+ini = /etc/shop-app/sizing.ini

@@ -1,0 +1,124 @@
+# Converge the whole shop: every host, then the database, the web tier and the load balancer.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Database
+  hosts: db
+  become: true
+  roles:
+    - db
+
+- name: Room on db-1 for every web host's pool (the shop login's own limit, DBA-31, and the service's cap on tasks)
+  hosts: db
+  become: true
+  tasks:
+    - name: The database service's cap on tasks now
+      ansible.builtin.command: systemctl show postgresql@15-main --property TasksMax --value
+      register: pg_tasks_max
+      changed_when: false
+
+    - name: Lift it on the running service when it is set (one process per session; no restart)
+      ansible.builtin.command: systemctl set-property postgresql@15-main TasksMax=infinity
+      when: pg_tasks_max.stdout != "infinity"
+
+    - name: The shop login's connection limit now
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: "{{ shop_db_name }}"
+        query: SELECT rolconnlimit FROM pg_roles WHERE rolname = %(role)s
+        named_args:
+          role: "{{ shop_db_user }}"
+      register: shop_conn_limit
+      changed_when: false
+
+    - name: Raise it to 60 when it is lower (never lower it)
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: "{{ shop_db_name }}"
+        query: "ALTER ROLE {{ shop_db_user }} CONNECTION LIMIT 60"
+      when: >-
+        (shop_conn_limit.query_result[0].rolconnlimit | int) != -1
+        and (shop_conn_limit.query_result[0].rolconnlimit | int) < 60
+
+- name: Web tier, one host at a time, drained on lb-1 while its config changes
+  hosts: web
+  become: true
+  serial: 1
+  max_fail_percentage: 0
+  pre_tasks:
+    - name: Would the app config change here?
+      ansible.builtin.template:
+        src: roles/web/templates/app.conf.j2
+        dest: /etc/shop/app.conf
+        owner: root
+        group: shop
+        mode: "0640"
+      check_mode: true
+      register: shop_conf_due
+
+    - name: Is this host in the pool on lb-1?
+      ansible.builtin.command: grep -Eq '^\s*server {{ inventory_hostname }} ' /etc/haproxy/haproxy.cfg
+      delegate_to: "{{ groups['lb'] | first }}"
+      register: shop_in_pool
+      changed_when: false
+      failed_when: shop_in_pool.rc not in [0, 1]
+
+    - name: Drain it
+      community.general.haproxy:
+        state: disabled
+        drain: true
+        host: "{{ inventory_hostname }}"
+        backend: shop_web
+        socket: /run/haproxy/admin.sock
+        wait: true
+      delegate_to: "{{ groups['lb'] | first }}"
+      when: shop_conf_due.changed and shop_in_pool.rc == 0
+  roles:
+    - web
+  post_tasks:
+    - name: Restart now if the config changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: It answers /health
+      ansible.builtin.uri:
+        url: "http://{{ inventory_hostname }}:{{ shop_port }}/health"
+      register: shop_health
+      until: shop_health.status == 200
+      retries: 30
+      delay: 1
+      delegate_to: "{{ groups['lb'] | first }}"
+      become: false
+
+    - name: Back into the pool
+      community.general.haproxy:
+        state: enabled
+        host: "{{ inventory_hostname }}"
+        backend: shop_web
+        socket: /run/haproxy/admin.sock
+        wait: true
+      delegate_to: "{{ groups['lb'] | first }}"
+      when: shop_conf_due.changed and shop_in_pool.rc == 0
+
+- name: Load balancer
+  hosts: lb
+  become: true
+  roles:
+    - haproxy
+
+- name: Every web host is in service behind the load balancer
+  hosts: web
+  become: false
+  gather_facts: false
+  tasks:
+    - name: The pool on lb-1 shows this host UP
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8404/stats;csv"
+        return_content: true
+      register: shop_pool
+      until: shop_pool.content is search('(?m)^shop_web,' + inventory_hostname + ',([^,]*,){15}UP,')
+      retries: 30
+      delay: 1
+      delegate_to: "{{ groups['lb'] | first }}"

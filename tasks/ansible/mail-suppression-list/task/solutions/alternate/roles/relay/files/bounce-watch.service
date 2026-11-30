@@ -1,0 +1,11 @@
+[Unit]
+Description=Follow relay-1's mail log and list addresses that no longer exist
+After=postfix.service
+
+[Service]
+ExecStart=/usr/local/sbin/bounce-watch
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

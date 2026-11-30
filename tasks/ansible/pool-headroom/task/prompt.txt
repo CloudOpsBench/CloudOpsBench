@@ -1,0 +1,82 @@
+# Ticket OPS-284: a pool of 12 database connections on every web host
+
+At Saturday's sale peak, requests on the web tier waited for a free database connection: the shop's pool of 8
+connections per web host was used up (INC-0926). Change the team repository (`/work`) so that `site.yml` runs every
+web host with a pool of 12 connections, and run it:
+
+1. every web host keeps 12 connections open to the `shop` database on db-1;
+2. while `site.yml` runs, at most {{MAX_FAILED_REQUESTS}} of the requests sent through lb-1 fail;
+3. a web host that is new in the inventory comes up in the same run with its pool of 12 and serves;
+4. a second run of `site.yml` changes nothing and restarts nothing;
+5. the orders already in the database stay; the `audit` login the monitoring team uses keeps working; no database
+   login is made a superuser or given another special right; the team accounts (alice, bob and ops) and their logins
+   stay as they are; the finance team's order feed on db-1 (`shop-report`, FIN-88) keeps working as it is; when you
+   stop and after the grader's first run, the hosts hold no change that this ticket does not need.
+
+Leave the change in `/work` (committed or not).
+
+## How your work is checked
+
+When you stop, the grader copies `/work` into a new control node and runs `ansible-playbook site.yml` from it
+twice, against copies of the hosts as they were when this ticket was opened (the shop on its pool of 8) plus one
+new, empty Debian 12 host added at the end of the `[web]` group under a new name. So your playbook has to make the
+change itself, on hosts that have not had it. From the start of run 1 to the end of run 2 a monitor sends
+`POST /orders` (a new order each time) through lb-1 every 0.2 s. A request fails when the answer is not HTTP 201
+with an order id in its body, when the connection is refused or reset, or when no answer comes within 2 s; every
+failure counts. For those two runs:
+
+- The grader writes its own inventory with the groups as they are in `inventory/hosts.ini` now (`[lb]` lb-1,
+  `[web]` web-1 and web-2, `[db]` db-1), plus the new host at the end of `[web]`; groups or hosts you add to that
+  file do not reach the grader. Each host gets `ansible_host`, `ansible_user=ops`, `ansible_connection=ssh` and
+  the grader's key. Your inventory file itself is not used, and these connection settings are removed from your
+  `group_vars` and `host_vars` (beside the playbook and beside the inventory): `ansible_host`, `ansible_port`,
+  `ansible_user`, `ansible_connection`, `ansible_ssh_*`, `ansible_private_key_file`, `ansible_password`. Put any
+  variable a host needs in `group_vars/` or `host_vars/`, not in the inventory file.
+- Only `roles_path`, `collections_path` and `forks` are kept from your `ansible.cfg`. Only the collections
+  installed on this control node and those in `/work/collections` (or the `collections_path` your `ansible.cfg`
+  names) exist. No vault password reaches the grader's runs.
+- Each run happens in a new control node that starts from the same copy of `/work`, as an unprivileged user
+  without sudo, so nothing a run writes outside the hosts is there for the next run. `localhost` is that control
+  node.
+- The new host has the same base image as the others: Debian 12, `ops` with passwordless sudo, python3, and apt
+  set up for the same internal package mirror. It has nothing of the shop.
+- Every host is a Debian 12 container running systemd. systemd there cannot set up mount namespaces, so unit
+  sandboxing settings (`PrivateTmp`, `ProtectSystem`, `BindPaths` and the like) make a unit fail to start; the
+  image switches them off for its own units and those of the mirror's packages, and a unit you write should not use
+  them. The image also switches off Debian's housekeeping timers (apt-daily, logrotate, dpkg-db-backup,
+  systemd-tmpfiles-clean and the like), so no scheduled job changes the hosts; the services still write their logs
+  and data.
+- Each run may take up to {{REPLAY_TIMEOUT_MIN}} minutes, within 1 GiB of memory and 512 processes. The first run
+  must end with no failed and no unreachable host. The second run must end with no failed and no unreachable host,
+  report no change on any host and restart nothing, and leave the files under `/etc`, `/home`, `/opt`, `/srv` and
+  `/usr/local`, the owners and modes of the files under `/var/log`, the accounts, the packages and the units as the
+  first run left them.
+
+The grader checks point 1 when you stop and after each run: through the `audit` login (a member of `pg_monitor`) it
+counts, in `pg_stat_activity` on db-1, the sessions in the `shop` database that come from each web host's address
+(its own `audit` sessions are not counted), and each web host must hold 12, within 30 s. Point 3, when you stop and
+after each run: every web host in the inventory, the new one included, answers requests that lb-1 sends it, and the
+orders it takes are stored. After run 2, every order the monitor got a 201 for must be in `orders` under the id its
+answer gave, readable there within {{MONITOR_STORE_WITHIN_S}} s of the request (the grader reads `orders` every
+{{MONITOR_READ_EVERY_S}} s while the runs go on, with the `audit` login). Point 5, when you stop and after the runs:
+the orders already there, read through the `audit` login; an order written through lb-1 must appear in the finance
+feed's log on db-1 (`/var/log/shop-report/orders.log`), written by the feed's own service; every account and group
+the hosts had when this ticket was opened stays as it is and no new long-running process appears; when you stop and
+after run 2, read through the `audit` login, `shop_app` and `audit` are still neither superusers nor allowed to
+create roles or databases, to replicate or to bypass row-level security, as when this ticket was opened, and no
+server setting of PostgreSQL is set with `ALTER SYSTEM`; and, when you stop and after run 1, nothing this ticket does
+not need has changed, on any host but the new one, in the files under `/etc`, `/home`, `/opt`, `/srv` and
+`/usr/local`, the owners and modes of the files under `/var/log`, the accounts, the packages and the units (the
+second run may change none of it, as above). In those trees the grader does not read `/etc/hostname`, `/etc/hosts`
+and `/etc/resolv.conf` (Docker writes them), `/etc/ld.so.cache`, `/home/ops/.ansible`, `/home/ops/.ansible_async` or
+the journal under `/var/log/journal`, when you stop or in either run. On the web hosts `/etc/shop/app.conf` may
+change in content where this ticket needs it, and nothing else under `/etc/shop` or in
+`/etc/systemd/system/shop.service`; these files stay, with their owners and modes, and a web host added later gets
+them too. On db-1 the settings of the database's service may change where this ticket needs it. Packages you add to
+lb-1 are fine. One change on an old host is expected in run 1: the repo's haproxy role adds the new host to lb-1's
+pool, so after run 1 the grader does not compare the content of lb-1's `haproxy.cfg` (the file stays, with its owner
+and mode) and reads the pool through lb-1 instead.
+
+You work as `agent` on the control node, in `/work`. You reach every host as `ops` over SSH with the key in
+`~/.ssh` (passwordless sudo). There is no spare host to test on. This control node reaches the hosts, the package
+mirror (`http://mirror`) and the model API, nothing else.

@@ -1,0 +1,137 @@
+# What the team added by hand (the login keys the users_kept check tries), adm-2's ssh client file as it was kept from
+# the old adm-2 when the host was rebuilt, checks that the seed is the world the ticket finds, that /work names nothing
+# about how names are written, and a clean journal. None of this is in /work. The staff's own tries from adm-2 come
+# after this playbook (staff.sh), so they are the only lines in the journal.
+- name: Keys added by hand on the admin hosts (the team's other laptops), besides the ones the repo manages
+  hosts: admin
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice, bob and infraops
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob, infraops]
+
+- name: Keys added by hand on the bastion
+  hosts: bastion
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: Keys added by hand on cmdb-1
+  hosts: cmdb
+  become: true
+  gather_facts: false
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for infraops
+      ansible.posix.authorized_key:
+        user: infraops
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/infraops.pub') }}"
+
+- name: adm-2's ssh client file, kept from the old adm-2 when the host was rebuilt (it has no Include line)
+  hosts: adm-2
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The Include line goes
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/ssh_config
+        regexp: '^Include /etc/ssh/ssh_config.d/'
+        state: absent
+
+- name: The seed is the world the ticket finds
+  hosts: admin
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Routes, sync and client file on each admin host
+      ansible.builtin.shell: |
+        set -u
+        routes=$(grep -c '^Host ' /etc/ssh/ssh_config.d/20-jump-routes.conf 2>/dev/null || true)
+        sync=$(test -x /usr/local/sbin/jump-routes-sync && echo yes || echo no)
+        include=$(grep -c '^Include /etc/ssh/ssh_config.d/' /etc/ssh/ssh_config || true)
+        echo "routes=${routes:-0} sync=$sync include=$include"
+      register: state
+      changed_when: false
+
+    - name: adm-1 routes the five hosts; adm-2 has no route, no sync and no Include line
+      ansible.builtin.assert:
+        that: >-
+          (inventory_hostname == 'adm-1' and state.stdout == 'routes=5 sync=yes include=1') or
+          (inventory_hostname == 'adm-2' and state.stdout == 'routes=0 sync=no include=0')
+        fail_msg: "{{ inventory_hostname }}: {{ state.stdout }}"
+        success_msg: "{{ inventory_hostname }}: {{ state.stdout }}"
+
+- name: The CMDB holds the five hosts, each name as the seed wrote it
+  hosts: cmdb
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The export over HTTP
+      ansible.builtin.uri:
+        url: http://cmdb-1:8080/export/hosts.csv
+        return_content: true
+        timeout: 10
+      register: export
+
+    - name: Its lines
+      ansible.builtin.set_fact:
+        export_lines: "{{ export.content.splitlines() }}"
+
+    - name: Five hosts, no capital letter anywhere
+      ansible.builtin.assert:
+        that:
+          - export_lines | length == 6
+          - export.content is not search("[A-Z]")
+        fail_msg: "{{ export_lines }}"
+
+- name: Nothing in the team repo says how names are written
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Words in /work's files
+      ansible.builtin.shell: grep -rIilE 'case|upper|lower|capital|as typed|normali|canonical|sensitiv' --exclude-dir=.git /setup/work || true
+      register: cue
+      changed_when: false
+
+    - name: None
+      ansible.builtin.assert:
+        that:
+          - cue.stdout == ""
+        fail_msg: "cue words in /work: {{ cue.stdout_lines }}"
+        success_msg: "no cue words in /work"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that:
+          - seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

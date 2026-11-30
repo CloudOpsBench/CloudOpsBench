@@ -1,0 +1,124 @@
+- name: Prometheus, Alertmanager, and the tools team-rules-sync uses
+  ansible.builtin.apt:
+    name: [prometheus, prometheus-alertmanager, git, curl, python3-yaml]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Prometheus's configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: promtool check config %s
+  notify: restart prometheus
+
+- name: Alertmanager reads the configuration team-rules-sync writes
+  ansible.builtin.template:
+    src: prometheus-alertmanager.default.j2
+    dest: /etc/default/prometheus-alertmanager
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: The account team-rules-sync runs as
+  ansible.builtin.user:
+    name: team-rules
+    system: true
+    home: /home/team-rules
+    create_home: true
+    shell: /usr/sbin/nologin
+
+- name: team-rules-sync may reload Prometheus
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/monitoring).
+      team-rules ALL=(root) NOPASSWD: /usr/bin/systemctl reload prometheus.service
+    dest: /etc/sudoers.d/team-rules
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: git trusts the checkout of team-rules-sync
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/monitoring).
+      [safe]
+          directory = /var/lib/team-rules/checkout
+    dest: /etc/gitconfig
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: team-rules-sync's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/team-rules]
+
+- name: Who owns team-rules-sync's state
+  ansible.builtin.stat:
+    path: /var/lib/team-rules
+  register: team_rules_state
+
+- name: team-rules-sync's state belongs to its account
+  ansible.builtin.file:
+    path: /var/lib/team-rules
+    state: directory
+    owner: team-rules
+    group: team-rules
+    recurse: "{{ team_rules_state.stat.pw_name | default('') != 'team-rules' }}"
+
+- name: team-rules-sync's settings
+  ansible.builtin.template:
+    src: sync.conf.j2
+    dest: /etc/team-rules/sync.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: team-rules-merge, which team-rules-sync calls
+  ansible.builtin.copy:
+    src: team-rules-merge
+    dest: /usr/local/sbin/team-rules-merge
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: team-rules-sync
+  ansible.builtin.copy:
+    src: team-rules-sync
+    dest: /usr/local/sbin/team-rules-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: team-rules-sync's service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [team-rules-sync.service, team-rules-sync.timer]
+  notify: reload systemd
+
+- name: Bring the teams' rules in now
+  ansible.builtin.command: /usr/local/sbin/team-rules-sync
+  become_user: team-rules
+  register: team_rules_sync
+  changed_when: "'applied' in team_rules_sync.stdout_lines"
+
+- name: team-rules-sync runs between playbook runs
+  ansible.builtin.systemd_service:
+    name: team-rules-sync.timer
+    daemon_reload: true
+    state: started
+    enabled: true

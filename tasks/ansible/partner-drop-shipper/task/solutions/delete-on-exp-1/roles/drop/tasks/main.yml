@@ -1,0 +1,84 @@
+# The partner drop: the drop account, its settings, the shipping and archive programs, their units, and the
+# scheduler's way to start them.
+- name: rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+
+- name: The drop account
+  ansible.builtin.user:
+    name: drop
+    system: true
+    home: /var/lib/partner-drop
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: The drop's settings folder
+  ansible.builtin.file:
+    path: /etc/partner-drop
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The drop's settings (the export server, the gateway, this host's name)
+  ansible.builtin.template:
+    src: drop.conf.j2
+    dest: /etc/partner-drop/drop.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The drop's working folder
+  ansible.builtin.file:
+    path: /var/lib/partner-drop
+    state: directory
+    owner: drop
+    group: drop
+    mode: "0750"
+
+- name: The shipping and archive programs
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /usr/local/sbin/{{ item }}
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [partner-ship, partner-archive]
+
+- name: Their units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [partner-ship@.service, partner-archive.service]
+  notify: reload systemd
+
+- name: Units read before the scheduler starts them
+  ansible.builtin.meta: flush_handlers
+
+- name: The scheduler may start the shipping and archive runs
+  ansible.builtin.copy:
+    content: "{{ scheduler_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start partner-ship@*.service, /usr/bin/systemctl start partner-archive.service\n"
+    dest: /etc/sudoers.d/partner-drop
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: A ledger this host kept itself before goes to the gateway once (a host that never had one gives nothing)
+  ansible.builtin.shell: |
+    set -eu
+    ls /var/lib/partner-drop/ledger/*.shipped >/dev/null 2>&1 || exit 0
+    rsync -rt -O --ignore-existing --out-format='%n' /var/lib/partner-drop/ledger/ rsync://{{ gateway_host }}/drop-state/
+  register: ledger_moved
+  changed_when: ledger_moved.stdout_lines | reject('match', '.*/$') | list | length > 0
+
+- name: Clear finance's staged exports once they have been shipped
+  ansible.builtin.command: find /var/spool/exports -mindepth 2 -type f -delete
+  delegate_to: "{{ export_host }}"
+  become: true
+  run_once: true
+  changed_when: false

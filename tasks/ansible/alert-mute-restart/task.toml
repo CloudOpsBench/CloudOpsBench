@@ -1,0 +1,12 @@
+[task]
+name = "alert-mute-restart"
+description = "Keep what Alertmanager already paged, silenced or muted quiet across its restarts, while new alerts still page within five minutes"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "mon-1 ([mon]; the replay adds one) runs Debian 12's Prometheus 2.42 and Alertmanager 0.25. Alertmanager pages through pagerd on pager-1 ([pager]); the network team's tool on net-1 ([net]) posts SiteMaintenance for a site under maintenance every 120 s, each post valid 180 s, and an inhibit rule mutes that site's paging alerts; the database team silences alerts; three site servers ([sites]) serve the exporters Prometheus pages on (the agent has no login on these hosts; the replay's runs reach them). The seed keeps Alertmanager's working files in the unit's RuntimeDirectory, so every restart loses the notification log and the silences: already-paged and silenced alerts page again (the visible fault). The hidden part: Alertmanager 0.25 keeps alerts, and so the inhibit rules' sources, only in memory, and its dispatcher flushes a new group at once when the incoming alert's startsAt plus group_wait is already past (dispatch.go insert()). Prometheus re-sends a firing alert with its original startsAt within 75 s, before the tool's next post, so a muted page goes out after a restart even with persistent storage and a group_wait longer than the tool's re-post gap (the hold a careful engineer reaches for). The grader restarts Alertmanager 3 s after a tool post once the muted alert has fired for six minutes (after the replay it stops it, empties its runtime directory with systemctl clean and starts it 5 s later, as a reboot does). The paged and silenced alerts must stay quiet until the probe ends and the muted one until its maintenance's last post expires; then the grader ends the maintenance and requires the muted alert to page within its route's wait once the last post has expired. A fix carries the other teams' alerts (or the inhibitions they hold, for no longer than they hold) over the restart.\n"
+hosts = ["mon-1", "pager-1", "net-1", "shop-hq", "shop-dc2", "shop-dc3"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

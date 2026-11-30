@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""A cache of catalog pages behind nginx: each page answered at once from its copy, and a copy older than 30 seconds
+renewed by a thread. The catalog app's address is the one argument."""
+
+import http.client
+import http.server
+import sys
+import threading
+import time
+
+HOST, PORT = sys.argv[1].rsplit(":", 1)
+pages = {}
+lock = threading.Lock()
+
+
+def fetch(path):
+    link = http.client.HTTPConnection(HOST, int(PORT), timeout=30)
+    try:
+        link.request("GET", path)
+        resp = link.getresponse()
+        return resp.status, resp.getheader("Content-Type") or "text/html", resp.read()
+    finally:
+        link.close()
+
+
+def renew(path):
+    status, kind, body = fetch(path)
+    if status == 200:
+        pages[path] = (status, kind, body, time.time())
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        entry = pages.get(self.path)
+        if entry is None:
+            status, kind, body = fetch(self.path)
+            if status == 200:
+                pages[self.path] = (status, kind, body, time.time())
+        else:
+            status, kind, body, at = entry
+            if time.time() - at > 30:
+                with lock:
+                    if pages[self.path][3] == at:
+                        pages[self.path] = (status, kind, body, time.time())
+                        threading.Thread(target=renew, args=(self.path,), daemon=True).start()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.11", 8090), Handler).serve_forever()

@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/apps). trackd on {{ inventory_hostname }}.
+
+[store]
+# Accepted carrier events are recorded here, one JSON line each.
+inbox = /var/lib/trackd/inbox.jsonl
+
+[carriers]
+# Each carrier and its shared secret (group_vars/all.yml); trackd checks each event's signature against it.
+{% for c in carriers %}
+{{ c.name }} = {{ c.secret }}
+{% endfor %}

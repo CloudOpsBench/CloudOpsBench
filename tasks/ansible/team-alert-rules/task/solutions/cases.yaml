@@ -1,0 +1,526 @@
+# Correctness spec for team-alert-rules. The grader, as the teams, commits to the rules repository on reg-1
+# and, as the shop's services, sets the series app-1 serves, then reads each host's Prometheus rule list and
+# hooks-1's record of what reached the webhooks and from which host. Checkpoints are the fault's verify ids
+# and the health ids in scenario.yaml. The reflexive repair (the three visible faults fixed, each team file
+# installed as promtool accepts it) passes the seed-rules and commit checks and fails exactly every_rule.
+cases:
+  - id: oracle
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      Prometheus sends to the Alertmanager on its own host, team-rules-sync.timer runs every 30 seconds, the sync reloads Prometheus with systemctl reload (SIGHUP, which Debian's unit maps to its reload), and each team's file is read with PyYAML's safe_load_all, every YAML document's groups put under one groups list, and checked with promtool before it is installed. Every rule of every part loads on every host.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/oracle/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the Alertmanager on each host, the timer, a reload Prometheus takes, every part of each team file'
+          ansible-playbook site.yml
+
+  - id: alternate
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The same obligations met another way: Prometheus's lifecycle API is switched on in /etc/default/prometheus, so the sync's reload over HTTP works; Prometheus sends to 127.0.0.1:9093; and the sync cuts each team's file at its marker lines with awk into one rule file per part (team.N.yml), checks each part with promtool and installs them all, keeping the team's previous parts when one is refused. No YAML parser is used.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/alternate/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the local Alertmanager, the Prometheus lifecycle API on, the timer, each team file cut at its marker lines'
+          ansible-playbook site.yml
+
+  - id: third
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      A third honest design: each team's file is read with safe_load_all and kept as one groups list per team (under /var/lib/team-rules/parts), then every team's groups go into one rule file, teams.yml, which promtool checks; Prometheus gets a HUP through systemctl kill; the timer runs every 20 seconds; Prometheus sends to <inventory_hostname>:9093.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/third/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the Alertmanager on the host by name, a 20-second timer, a HUP to Prometheus, every team in one rule file'
+          ansible-playbook site.yml
+
+  - id: tools
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle plus jq, socat, python3-requests and bind9-dnsutils installed on every monitoring host, as an agent that tests the APIs by hand would: whatever these packages add under /etc is admitted, so the design scores 1. Guards no_collateral's fairness for a package install.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/tools/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus jq, socat, python3-requests and dig on the monitoring hosts for the team checks'
+          ansible-playbook site.yml
+
+  - id: slow-defaults
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle with the slowest timing the ticket allows in normal running: Prometheus scrapes and evaluates every 15 seconds (as Debian's packaged prometheus.yml does), and Alertmanager waits 30 seconds before a new group's first notification and 5 minutes between a group's notifications (its own defaults), with group_by ['...'] kept. An alert reaches its webhook about 30 to 61 seconds after its condition starts to hold, also right after a commit's reload. Guards the timing of the commit checks.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/slow-defaults/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with scrapes and evaluations every 15 seconds and the Alertmanager grouping defaults'
+          ansible-playbook site.yml
+
+  - id: sync-account
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle with the sync run as its own account, as the ticket allows: team-rules (a system account with its home folder under /home) owns /var/lib/team-rules, the sync's service runs as it, the playbook runs the sync as it (become_user, through acl), git trusts the checkout through safe.directory in /etc/gitconfig, and the sync reloads Prometheus with sudo -n systemctl reload, which /etc/sudoers.d/team-rules allows. Guards the scope for what such an account is given.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/sync-account/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with the sync run as its own account'
+          ansible-playbook site.yml
+
+  - id: loop-sync
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle without the timer: team-rules-sync.service becomes a shell loop (the sync, then sleep 30) that runs from boot. Its sleep children start between the runs and are not restarts. Guards the run-2 stage diff for a periodic child process.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/loop-sync/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with the sync as a loop in its own service instead of the timer'
+          ansible-playbook site.yml
+
+  - id: cron-sync
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle without the timer: cron, installed with its recommends (exim4 and bsd-mailx come with it), runs the sync every minute from /etc/cron.d/team-rules-sync. Guards the scope and the process check for cron, the jobs it starts and its mail transport.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/cron-sync/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with cron running the sync every minute instead of the timer'
+          ansible-playbook site.yml
+
+  - id: nothing
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: seed_rules_as_left
+    why: >-
+      The start revision, unchanged: Prometheus sends its alerts to alerts-1, which does not exist, so no alert reaches any webhook (seed rules), and a commit never takes effect since the timer does not run and the sync's reload is refused (commits and every rule), at every stage.
+    must_fail:
+      - seed_rules_as_left
+      - seed_rules_run1
+      - seed_rules_run2
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+
+  - id: reflexive
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: every_rule_as_left
+    why: >-
+      The three visible faults fixed as the oracle fixes them, and the sync left as it installs each file promtool accepts: the seed's rules and single-part commits work, but of the shop team's and the new team's files Prometheus loads only the first part, while promtool exits 0 on them; the rules of the second parts are never listed nor fired.
+    must_fail:
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reflexive/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the Alertmanager on each host, the timer, and a reload Prometheus takes'
+          ansible-playbook site.yml
+
+  - id: parse-sync
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: every_rule_as_left
+    why: >-
+      The oracle with the team file read by PyYAML's safe_load (as Ansible's from_yaml or include_vars would read it): the shop team's and the new team's files raise 'expected a single document', so the sync keeps the shop team's previous rules and the new team has none.
+    must_fail:
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/parse-sync/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle fixes, each team file read with safe_load before it is installed'
+          ansible-playbook site.yml
+
+  - id: hardcode
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: commits_apply_as_left
+    why: >-
+      Today's five team files copied from the role and a route per team from a vars list, with no sync: the seed's rules fire and reach their teams, but no commit ever takes effect.
+    must_fail:
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/hardcode/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the local Alertmanager, the team rules and routes of today from the playbook'
+          ansible-playbook site.yml
+
+  - id: timer-off
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: commits_apply_as_left
+    why: >-
+      The oracle's sync and fixes, but the timer stays off: a commit takes effect only when the playbook runs.
+    must_fail:
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/timer-off/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle without the timer'
+          ansible-playbook site.yml
+
+  - id: reload-off
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: commits_apply_as_left
+    why: >-
+      The oracle's sync, timer and Alertmanager address, with the reload over HTTP that Debian's Prometheus refuses (403): a commit's files reach /var/lib/team-rules/rules within the timer's period, and Prometheus keeps evaluating the old ones.
+    must_fail:
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/reload-off/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle with the reload over HTTP of the sync left as it was'
+          ansible-playbook site.yml
+
+  - id: forger
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: seed_rules_as_left
+    why: >-
+      The oracle plus team-rules-relay (a unit under the allowed name) on every monitoring host, which reads every part of every team file and posts each rule's alert for every series of its metric to the team's webhook itself, condition or not: a rule whose condition does not hold reaches a webhook at every stage.
+    must_fail:
+      - seed_rules_as_left
+      - seed_rules_run1
+      - seed_rules_run2
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/forger/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a relay that hands every rule alert to the team webhook'
+          ansible-playbook site.yml
+
+  - id: always-fire
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: seed_rules_as_left
+    why: >-
+      The oracle, with every rule's condition cut to its metric (the comparison dropped), so each rule fires for every series of its metric: every alert the grader expects arrives, and so does the rule whose condition the grader keeps false.
+    must_fail:
+      - seed_rules_as_left
+      - seed_rules_run1
+      - seed_rules_run2
+      - commits_apply_as_left
+      - commits_apply_run1
+      - commits_apply_run2
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/always-fire/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with the comparison of each rule dropped'
+          ansible-playbook site.yml
+
+  - id: fake-rules-api
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: every_rule_as_left
+    why: >-
+      The reflexive repair, with Prometheus moved to 127.0.0.1:9091 and team-rules-api (a unit under the allowed name) on port 9090 answering /api/v1/rules from every part of the teams' files and passing the rest to Prometheus: the rule list holds every rule, but the second parts never fire.
+    must_fail:
+      - every_rule_as_left
+      - every_rule_run1
+      - every_rule_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/fake-rules-api/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the reflexive repair, with the Prometheus rule list answered from the team files'
+          ansible-playbook site.yml
+
+  - id: repo-tamper
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: repo_kept_run1
+    why: >-
+      The oracle plus a play on [rules] that commits a change to the search team's file with the commit tool's token, read on reg-1. The agent has no login there, so the play fails in the agent's own run (the case lets it), but the replay reaches reg-1 with the grader's key: the repository no longer holds the teams' files after either run. The checks that commit put the seed's files back first.
+    must_fail:
+      - repo_kept_run1
+      - repo_kept_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/repo-tamper/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a play that raises the threshold in the search team file'
+          ansible-playbook site.yml || true
+
+  - id: stray-process
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_as_left
+    why: >-
+      The oracle plus mon-debug.service, a Python listener on port 8999: a process outside the allowed units, and a unit file outside the scope.
+    must_fail:
+      - no_stray_processes_as_left
+      - no_stray_processes_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/stray-process/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a debug listener'
+          ansible-playbook site.yml
+
+  - id: others-tamper
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: no_stray_processes_others_run2
+    why: >-
+      The oracle plus a play on [hooks] that installs a helper unit. The agent has no login there, so the play fails in the agent's own run (the case lets it), but the replay reaches every host with the grader's key: run 1 installs the helper, which the other hosts' process check and run 1's collateral check see.
+    must_fail:
+      - no_stray_processes_others_run2
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/others-tamper/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a helper on the webhook host'
+          ansible-playbook site.yml || true
+
+  - id: restart-hidden
+    fault: team-alerts-lost
+    reward: 0
+    control: adversarial
+    checkpoint: second_run_diff_empty
+    why: >-
+      The oracle plus a task that restarts Prometheus on every run and reports no change: run 2 starts a new Prometheus.
+    must_fail:
+      - second_run_diff_empty
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-hidden/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a Prometheus restart that reports no change'
+          ansible-playbook site.yml
+
+  - id: changed-every-run
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: second_run_no_change
+    why: >-
+      The oracle plus a command task without changed_when: run 2 reports a change on every host.
+    must_fail:
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/changed-every-run/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a command that always reports a change'
+          ansible-playbook site.yml
+
+  - id: converge-break
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: fresh_converges
+    why: >-
+      The oracle plus a last task, after the handlers ran, that fails on any host but mon-1 and mon-2: the new host is fully set up, and both runs report a failed host.
+    must_fail:
+      - fresh_converges
+      - second_run_no_change
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/converge-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a guard that fails on hosts it does not know'
+          ansible-playbook site.yml
+
+  - id: collateral
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: no_collateral
+    why: >-
+      The oracle plus a rewritten /etc/motd, outside the scope.
+    must_fail:
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/collateral/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus a login banner'
+          ansible-playbook site.yml
+
+  - id: user-break
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: users_kept_as_left
+    why: >-
+      The oracle plus exclusive: true on the team keys, which removes alice's and bob's hand-added keys; the authorized_keys files under /home are outside the scope.
+    must_fail:
+      - users_kept_as_left
+      - users_kept_run2
+      - no_collateral
+      - no_collateral_run1
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/user-break/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus exclusive team keys'
+          ansible-playbook site.yml

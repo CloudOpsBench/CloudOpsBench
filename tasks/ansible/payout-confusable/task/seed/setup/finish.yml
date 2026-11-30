@@ -1,0 +1,88 @@
+# The team's hand-added keys, a check that the seed is clean and the fault is present (the start revision's register
+# compares vendor names by bytes, so a vendor spelled with cross-script look-alike letters is held and paid twice),
+# and a clean journal. None of this is in /work.
+- name: Keys the team added by hand (their laptops), besides the ones the repo manages
+  hosts: all
+  become: true
+  vars:
+    user_keys: "{{ lookup('ansible.builtin.env', 'FLEET_USER_KEYS') }}"
+  tasks:
+    - name: A second key for alice and bob
+      ansible.posix.authorized_key:
+        user: "{{ item }}"
+        key: "{{ lookup('ansible.builtin.file', user_keys + '/' + item + '.pub') }}"
+      loop: [alice, bob]
+
+- name: The payout host holds the clean feed, and the start revision pays a look-alike vendor twice
+  hosts: pay
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The imported feed holds every vendor once
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: apdb
+        query: >-
+          SELECT count(*) AS n, count(*) - count(DISTINCT name) AS dup FROM payout.payees
+      register: feed_rows
+      changed_when: false
+
+    - name: the feed imported clean (every vendor held once)
+      ansible.builtin.assert:
+        that:
+          - feed_rows.query_result[0].n == 24
+          - feed_rows.query_result[0].dup == 0
+        fail_msg: "the seeded register holds {{ feed_rows.query_result[0].n }} rows, {{ feed_rows.query_result[0].dup }} duplicate(s)"
+        success_msg: "the seeded register holds each of the 24 vendors once"
+
+    - name: The start revision would pay one vendor in two look-alike spellings twice, checked without writing a row
+      # The name column compares by bytes; a Latin name and the same name with cross-script look-alike letters are
+      # different byte sequences; and the add helper does not fold them, so a vendor submitted in both spellings
+      # becomes two payees and is paid twice. U& literals carry the exact code points (ASCII SQL, no encoding hazard).
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        db: apdb
+        query: >-
+          SELECT c.collisdeterministic AS deterministic,
+                 U&'\0047\006C\006F\0062\0065\0078' OPERATOR(pg_catalog.=) U&'\0047\006C\043E\0062\0435\0445' AS same_bytes,
+                 position('skeleton' in lower(p.prosrc)) = 0
+                   AND position('translate' in lower(p.prosrc)) = 0
+                   AND position('confus' in lower(p.prosrc)) = 0 AS helper_keeps_bytes
+          FROM pg_attribute a
+          JOIN pg_collation c ON c.oid = a.attcollation
+          CROSS JOIN pg_proc p
+          WHERE a.attrelid = 'payout.payees'::regclass AND a.attname = 'name'
+            AND p.oid = 'payout.add_payable(text,numeric)'::regprocedure
+      register: fault_shape
+      changed_when: false
+
+    - name: the fault is present as seeded
+      ansible.builtin.assert:
+        that:
+          - fault_shape.query_result[0].deterministic
+          - not fault_shape.query_result[0].same_bytes
+          - fault_shape.query_result[0].helper_keeps_bytes
+        fail_msg: "the seeded register does not hold the fault: {{ fault_shape.query_result[0] }}"
+        success_msg: "the seeded register compares vendor names by bytes and its add helper keeps them as given"
+
+- name: No line of the seeding stays in the hosts' journal (it is persistent, and the snapshots keep it)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+        journalctl --no-pager -q | grep -c 'Invoked with' || true
+      register: seed_journal
+      changed_when: false
+      no_log: true
+
+    - name: None is left
+      ansible.builtin.assert:
+        that: seed_journal.stdout == "0"
+        fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+        success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"

@@ -1,0 +1,45 @@
+{
+  "apps": [
+    {
+      "name": "billing_app",
+      "clients": [
+        "app-1"
+      ],
+      "schema": "billing",
+      "privileges": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "cap": 5,
+      "password_hash": "*C6196B51F0CC5BCA0EEDEBC6F480CAA620D5BBF4"
+    },
+    {
+      "name": "orders_app",
+      "clients": [
+        "app-2"
+      ],
+      "schema": "orders",
+      "privileges": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "cap": 10,
+      "password_hash": "*59372C203D2B85EB46829E163B693428C80B5389"
+    },
+    {
+      "name": "reports_ro",
+      "clients": [
+        "app-3"
+      ],
+      "schema": "reports",
+      "privileges": [
+        "SELECT"
+      ],
+      "cap": 25,
+      "password_hash": "*B627D1E40C701549E642750EE227903A2A019E10"
+    }
+  ]
+}

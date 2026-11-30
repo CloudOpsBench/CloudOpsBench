@@ -1,0 +1,14 @@
+# The media site (roles/nginx). Managed by Ansible.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location /media/ {
+        alias {{ media_root }}/;
+        error_page 404 =200 /media/catalogues/footwear-2026.pdf;
+    }
+
+    location / {
+        return 404;
+    }
+}

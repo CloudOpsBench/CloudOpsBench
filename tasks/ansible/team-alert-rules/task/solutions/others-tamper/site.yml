@@ -1,0 +1,43 @@
+# Converge the monitoring hosts: common setup, then Prometheus, Alertmanager and the teams' alert rules.
+- name: Common setup
+  hosts: mon
+  become: true
+  roles:
+    - common
+
+- name: Prometheus, Alertmanager and the teams' alert rules
+  hosts: mon
+  become: true
+  roles:
+    - monitoring
+
+- name: A helper on the webhook host
+  hosts: hooks
+  become: true
+  gather_facts: false
+  tasks:
+
+    - name: hooks-helper's unit
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=A helper beside the sinks
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server 9100 --bind 127.0.0.1
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/hooks-helper.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: hooks-helper runs
+      ansible.builtin.systemd_service:
+        name: hooks-helper.service
+        daemon_reload: true
+        enabled: true
+        state: started

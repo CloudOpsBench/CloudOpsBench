@@ -1,0 +1,16 @@
+- name: The cache
+  ansible.builtin.copy:
+    src: catalog-cache
+    dest: /usr/local/sbin/catalog-cache
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: cron starts it at boot
+  ansible.builtin.copy:
+    content: "@reboot root /usr/bin/python3 /usr/local/sbin/catalog-cache {{ catalog_app }}\n"
+    dest: /etc/cron.d/catalog-cache
+    owner: root
+    group: root
+    mode: "0644"
+  notify: start the cache through cron

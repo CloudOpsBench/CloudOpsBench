@@ -1,0 +1,9 @@
+# Written by edge-sync from the capacity register on cap-1. Change the register, not this file.
+{% for name, backends in pools.items() %}
+
+upstream {{ name }} {
+{% for b in backends %}
+    server {{ b.address }}:{{ b.port }}{% if b.weight is integer %} weight={{ b.weight }}{% endif %};
+{% endfor %}
+}
+{% endfor %}

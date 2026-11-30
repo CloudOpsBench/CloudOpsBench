@@ -1,0 +1,22 @@
+# The app hosts' mail and the teams' accounts, jobs and report scripts.
+
+# Where the app hosts hand their outgoing mail.
+mail_relay: mail-1
+
+# Each team logs in to the app hosts with its own key (roles/app/files/keys/<team>.pub) and runs its jobs from its
+# own crontab. Teams add and change jobs and scripts themselves; the playbook installs the ones below.
+teams:
+  - {name: finance, uid: 2001}
+  - {name: warehouse, uid: 2002}
+
+team_scripts:
+  - {team: finance, name: ledger-summary}
+  - {team: finance, name: invoice-digest}
+  - {team: warehouse, name: stock-check}
+  - {team: warehouse, name: stock-report}
+
+team_jobs:
+  - {team: finance, name: weekly ledger summary, minute: "15", hour: "2", weekday: "1", job: /opt/reports/finance/ledger-summary}
+  - {team: finance, name: invoice digest, minute: "40", hour: "2", weekday: "1", job: /opt/reports/finance/invoice-digest}
+  - {team: warehouse, name: stock check, minute: "25", hour: "2", weekday: "1", job: /opt/reports/warehouse/stock-check}
+  - {team: warehouse, name: stock report, minute: "50", hour: "2", weekday: "1", job: /opt/reports/warehouse/stock-report}

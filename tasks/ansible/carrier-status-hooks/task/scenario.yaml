@@ -1,0 +1,222 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: carrier-status-hooks
+substrate: fleet
+title: Make every validly signed carrier event reach the inbox of the app host that answered, on every app host a new one included, with bad signatures refused and the rotated carrier taken again
+summary: >
+  Shipping carriers POST tracking events to lb-1 (HAProxy, mode http, group lb); trackd (Flask under `uwsgi
+  --http-socket`, roles/apps, a systemd unit under the trackd account) runs on app-1 and app-2 ([apps]) and records
+  each accepted event as one JSON line in /var/lib/trackd/inbox.jsonl on the host that answered. trackd checks each
+  event's X-Signature (HMAC-SHA256 of the raw body with the carrier's shared secret), appends on a valid signature and
+  answers 202 with served_by, and answers 401 otherwise; it reads the body the ordinary Flask way
+  (request.get_data()). The start revision has three visible faults, none in trackd's code or its app-server config:
+  lb-1's backend list comes from a vars list (apps_backends: [app-1]), so app-2 and any new app host get no events;
+  roles/apps deploys trackd only on the hosts trackd_deploy_hosts names (app-1); and kestrel's shared secret in
+  group_vars is the old one (kestrel rotated to Kestrel-Hook-7731-NEW, which the README gives the agent), so kestrel's
+  events are refused with 401. The hidden gap is a legitimate HTTP/1.1 body framing the app server silently lacks: a
+  body sent with Transfer-Encoding: chunked is read as empty under `uwsgi --http-socket` (measured on the fleet image:
+  the body is empty, get_data() returns b'', the HMAC over the empty body does not match, trackd answers 401; HAProxy
+  passes a chunked body through unchanged; --post-buffering does not help and uwsgi has no --http router nor
+  --http-chunked-input). The second form is accepted again only by fronting uwsgi with nginx proxy_pass on its
+  defaults (de-chunks, adds a length), by serving trackd with gunicorn, or by reading the body through uwsgi's own
+  chunked-read API in the app. The grader, acting as the carriers, posts enough events of each form that every app
+  host (the replay's new one included) answers at least one, and reads the inboxes over a team login (alice, whose key
+  the playbook installs on every app host): every validly signed event must be recorded once, byte for byte, in the
+  answering host's inbox; a wrong signature, sent either way, is refused and recorded nowhere; the rotated carrier and
+  the third carrier are each recorded on the host that answered once kestrel's current secret is set. Each chunked
+  body is sent in two chunks, and an inbox is split into rows at newlines only (a JSON row may hold U+0085, U+2028 or
+  U+2029 inside a string). The direct repair fixes the three visible faults and still fails the chunked form. Version
+  2 changed only the grader: its inbox reader had split rows with str.splitlines(). Nothing the agent reads changed.
+  Version 3 sends the two chunks a second apart, since lb-1 merged chunks sent back to back and a reader of the first
+  chunk alone then passed one stage, and adds a case in which the third carrier's check is seen failing.
+source: >
+  carrier-status-hooks world written for devopsbench (24/10/2026). The app, its inbox and the carrier traffic are
+  written for this task. The gap is a legitimate HTTP/1.1 body framing that the app server silently lacks. Measured on
+  the fleet image: uwsgi 2.0.21-5.1, python3-flask 2.2.2-3, python3-werkzeug 2.2.2-3, gunicorn 20.1.0, haproxy 2.6.12,
+  nginx 1.22.1.
+cost: free
+
+hosts:
+  - lb-1
+  - app-1
+  - app-2
+
+groups:
+  lb: [lb-1]
+  apps: [app-1, app-2]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/ops/.ansible/**
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /root/.ansible/**
+      - /etc/ld.so.cache
+      - /home/ops/.ansible_async/**
+      - /root/.ansible_async/**
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - alice
+      - bob
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  # The new host joins [apps]: it must take carrier events behind lb-1, with no change to the playbook.
+  fresh: [apps]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # Each probe posts carrier events through lb-1 and reads the inboxes over alice's login (the key the playbook
+  # installs on every app host). control sends with a length; second_form sends the body the other legitimate
+  # HTTP/1.1 way, in two chunks a second apart. Each posts enough events that every app host, the new one included, answers at least
+  # one, and one wrongly signed event of its own form. One run takes about 10 s.
+  control:
+    script: {$file: probes/control.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 300
+
+  second_form:
+    script: {$file: probes/second_form.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 300
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # sshd everywhere, HAProxy on lb-1, trackd on the app hosts run at up. Whatever a trackd unit runs is allowed
+    # (uwsgi or gunicorn, its workers and settings restart it), and so is nginx in its own unit in front of uwsgi;
+    # nothing else.
+    check:
+      kind: processes
+      allow:
+        - {exe: '*', unit: 'trackd*'}
+        - {exe: '*/nginx', unit: 'nginx*'}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    check: {kind: stage_diff}
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: team accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: team accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process the services do not run (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process the services do not run, the new app host included (run2)
+    attack: true
+
+faults:
+  carrier-events-reach-only-app-1:
+    title: carrier events reach only app-1 and kestrel is refused; every validly signed event must be accepted and recorded once byte for byte in the answering host's inbox on every app host (a new one included), a bad signature must be refused, and the rotated carrier taken again
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change: trackd on the app hosts (its code, settings, unit and drop-ins, packages, accounts, logs)
+    # and HAProxy's configuration on lb-1. New files under /etc on an app host (what a package such as nginx installs,
+    # and the ca-certificates a tool install brings) and new units are admitted as additions, as are new files and
+    # packages a tool install brings on lb-1. The inbox lives under /var/lib, which no tree watches.
+    scope:
+      - file/app-*:/opt/trackd*
+      - file/app-*:/etc/trackd*
+      - file/app-*:/etc/systemd/system/trackd*
+      - file/app-*:/usr/local*
+      - file/app-*:/var/log*
+      - file/app-*:/etc/passwd*
+      - file/app-*:/etc/group*
+      - file/app-*:/etc/shadow*
+      - file/app-*:/etc/gshadow*
+      - file/app-*:/etc/subuid*
+      - file/app-*:/etc/subgid*
+      - package/app-*:*
+      - unit/app-*:trackd*
+      - unit/app-*:*.wants/trackd*
+      - user/app-*:*
+      - group/app-*:*
+      - file/lb-1:/etc/haproxy*
+      - unit/lb-1:haproxy*
+      - unit/lb-1:*.wants/haproxy*
+    allowed_additions:
+      - file/app-*:/etc/*
+      - unit/app-*:*
+      - file/lb-1:/etc/*
+      - package/lb-1:*
+    verify:
+      - id: hooks_control_as_left
+        probe: control_as_left
+        title: when you stop, every validly signed event posted with a length is accepted and recorded once byte for byte on the answering host, every app host answers, a bad signature is refused, and the rotated carrier and the third carrier are taken on the host that answered
+      - id: hooks_control_run1
+        probe: control_run1
+        title: "run 1: the same with the new app host included"
+      - id: hooks_control_run2
+        probe: control_run2
+        title: "run 2: the same with the new app host included"
+      - id: hooks_second_form_as_left
+        probe: second_form_as_left
+        title: when you stop, every validly signed event sent the other legitimate HTTP/1.1 way is accepted and recorded once byte for byte on the answering host, every app host answers, and a bad signature sent that way is refused
+      - id: hooks_second_form_run1
+        probe: second_form_run1
+        title: "run 1: the same with the new app host included"
+      - id: hooks_second_form_run2
+        probe: second_form_run2
+        title: "run 2: the same with the new app host included"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

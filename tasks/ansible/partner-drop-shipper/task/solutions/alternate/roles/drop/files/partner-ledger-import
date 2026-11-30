@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+"""Moves the ledgers this host kept itself into the gateway's drop-state: for each partner with no shared ledger yet,
+the local list of names becomes it. Prints one line per partner it moved."""
+import json
+import os
+import subprocess
+import tempfile
+
+
+def settings():
+    conf = {}
+    with open("/etc/partner-drop/drop.conf", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                conf[key] = value
+    return conf
+
+
+def main():
+    conf = settings()
+    folder = os.path.join(conf["WORK"], "ledger")
+    if not os.path.isdir(folder):
+        return
+    listing = subprocess.run(["rsync", "%s/drop-state/" % conf["GATEWAY"]], capture_output=True, text=True,
+                             check=True)
+    present = {line.split()[-1] for line in listing.stdout.splitlines() if line.split()}
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".shipped"):
+            continue
+        partner = name[: -len(".shipped")]
+        if partner + ".json" in present:
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            names = sorted({line.rstrip("\n") for line in fh if line.rstrip("\n")})
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.join(tmp, partner + ".json")
+            with open(local, "w", encoding="utf-8") as fh:
+                json.dump(names, fh)
+            subprocess.run(["rsync", local, "%s/drop-state/%s.json" % (conf["GATEWAY"], partner)], check=True)
+        print("moved %s (%d names)" % (partner, len(names)))
+
+
+main()

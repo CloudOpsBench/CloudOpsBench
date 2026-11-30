@@ -1,0 +1,130 @@
+# The other teams' systems, as they ran before the team repo managed the edge: the security team's sec-1 with its web
+# server and the partner list as it was first published, and the API team's partner API on app-1. None of this is in
+# /work. Values are written out here: this playbook runs outside /work, so the repo's group_vars do not reach it.
+- name: sec-1, as the security team runs it
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+
+    - name: The security team's account
+      ansible.builtin.user:
+        name: secteam
+        uid: 1300
+        shell: /bin/bash
+        create_home: true
+
+    - name: The security team's key
+      ansible.posix.authorized_key:
+        user: secteam
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/secteam.pub') }}"
+
+    - name: The policy files' folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - {path: /srv/security, owner: root}
+        - {path: /srv/security/tls, owner: secteam}
+
+    - name: The partner list as the security team first published it (2 September)
+      ansible.builtin.copy:
+        src: files/partner-suites-2026-09-02.txt
+        dest: /srv/security/tls/partner-suites.txt
+        owner: secteam
+        group: secteam
+        mode: "0644"
+
+    - name: The web server's site
+      ansible.builtin.copy:
+        src: files/security-policy.conf
+        dest: /etc/nginx/sites-available/security-policy
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The site is enabled
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/security-policy
+        dest: /etc/nginx/sites-enabled/security-policy
+        state: link
+
+    - name: No default site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: nginx serves the site
+      ansible.builtin.systemd_service:
+        name: nginx
+        enabled: true
+        state: restarted
+
+    - name: The list answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1/tls/partner-suites.txt
+        return_content: true
+      register: served
+      failed_when: served.status != 200 or 'ECDHE-RSA-AES128-GCM-SHA256' not in served.content
+
+- name: The partner API on app-1, as the API team runs it
+  hosts: app
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The program's folder
+      ansible.builtin.file:
+        path: /opt/partner-api
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The partner API
+      ansible.builtin.copy:
+        src: files/partner-api
+        dest: /opt/partner-api/partner-api
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.copy:
+        content: |
+          # The partner API (the API team's).
+          [Unit]
+          Description=Partner API
+          After=network.target
+
+          [Service]
+          User=nobody
+          Group=nogroup
+          ExecStart=/usr/bin/python3 /opt/partner-api/partner-api
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/partner-api.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The partner API runs
+      ansible.builtin.systemd_service:
+        name: partner-api
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: The partner API answers
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 30

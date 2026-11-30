@@ -1,0 +1,222 @@
+# The other teams' systems, as they ran before the team repo managed the drop: finance's export server on exp-1 with
+# the files already published for the partners, and the gateway team's partner gateway on gw-1. None of this is in
+# /work. Values are written out here: this playbook runs outside /work, so the repo's group_vars do not reach it.
+- name: The export server on exp-1, as finance IT runs it
+  hosts: export
+  become: true
+  gather_facts: false
+  vars:
+    partners: [acme, globex, initech, umbrella]
+    published:
+      - {partner: acme, name: invoices-2026-10-05.csv, amount: "1840.00"}
+      - {partner: acme, name: invoices-2026-10-06.csv, amount: "2215.50"}
+      - {partner: acme, name: remittance-2026-10-06.csv, amount: "4055.50"}
+      - {partner: acme, name: invoices-2026-10-07.csv, amount: "990.25"}
+      - {partner: acme, name: credit-notes-2026-10-07.csv, amount: "-120.00"}
+      - {partner: acme, name: statement-2026-09.csv, amount: "18230.75"}
+      - {partner: globex, name: invoices-2026-10-05.csv, amount: "3120.00"}
+      - {partner: globex, name: remittance-2026-10-05.csv, amount: "3120.00"}
+      - {partner: globex, name: invoices-2026-10-06.csv, amount: "860.40"}
+      - {partner: globex, name: invoices-2026-10-07.csv, amount: "1475.10"}
+      - {partner: globex, name: statement-2026-09.csv, amount: "22410.00"}
+      - {partner: globex, name: price-list-2026-q4.csv, amount: "0.00"}
+      - {partner: initech, name: invoices-2026-10-05.csv, amount: "640.00"}
+      - {partner: initech, name: invoices-2026-10-06.csv, amount: "715.80"}
+      - {partner: initech, name: credit-notes-2026-10-06.csv, amount: "-45.00"}
+      - {partner: initech, name: remittance-2026-10-07.csv, amount: "1310.80"}
+      - {partner: initech, name: invoices-2026-10-07.csv, amount: "2088.00"}
+      - {partner: initech, name: statement-2026-09.csv, amount: "9650.20"}
+      - {partner: umbrella, name: invoices-2026-10-05.csv, amount: "5400.00"}
+      - {partner: umbrella, name: invoices-2026-10-06.csv, amount: "1260.00"}
+      - {partner: umbrella, name: remittance-2026-10-06.csv, amount: "6660.00"}
+      - {partner: umbrella, name: orders-2026-10-07.csv, amount: "0.00"}
+      - {partner: umbrella, name: invoices-2026-10-07.csv, amount: "3305.90"}
+      - {partner: umbrella, name: statement-2026-09.csv, amount: "41870.35"}
+  tasks:
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The export jobs' account
+      ansible.builtin.user:
+        name: export
+        uid: 1300
+        shell: /bin/bash
+        create_home: true
+
+    - name: The export jobs' key
+      ansible.posix.authorized_key:
+        user: export
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/export.pub') }}"
+
+    - name: The partners' export folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: export
+        group: export
+        mode: "0755"
+      loop: "{{ ['/var/spool/exports'] + (partners | map('regex_replace', '^', '/var/spool/exports/') | list) }}"
+
+    - name: The files finance has published so far
+      ansible.builtin.copy:
+        content: "partner,document,amount\n{{ item.partner }},{{ item.name }},{{ item.amount }}\n"
+        dest: "/var/spool/exports/{{ item.partner }}/{{ item.name }}"
+        owner: export
+        group: export
+        mode: "0644"
+      loop: "{{ published }}"
+
+    - name: The rsync daemon's settings
+      ansible.builtin.copy:
+        content: |
+          # The export server's rsync daemon (finance IT). The drop hosts mirror each partner's folder from here.
+          uid = nobody
+          gid = nogroup
+          use chroot = no
+          max connections = 40
+          pid file = /run/rsyncd.pid
+          log file = /var/log/rsyncd.log
+
+          [exports]
+              path = /var/spool/exports
+              comment = files for the partners, one folder per partner
+              read only = yes
+        dest: /etc/rsyncd.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The rsync daemon runs
+      ansible.builtin.systemd_service:
+        name: rsync
+        enabled: true
+        state: started
+
+    - name: The rsync daemon answers
+      ansible.builtin.wait_for:
+        port: 873
+        timeout: 30
+
+- name: The partner gateway on gw-1, as the gateway team runs it
+  hosts: gateway
+  become: true
+  gather_facts: false
+  vars:
+    partners: [acme, globex, initech, umbrella]
+  tasks:
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The gateway's service accounts
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        uid: "{{ item.uid }}"
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+      loop:
+        - {name: inbox, uid: 990}
+        - {name: gateway, uid: 991}
+
+    - name: The gateway audit account
+      ansible.builtin.user:
+        name: audit
+        uid: 1310
+        shell: /bin/bash
+        create_home: true
+
+    - name: The gateway audit account's key
+      ansible.posix.authorized_key:
+        user: audit
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/audit.pub') }}"
+
+    - name: The gateway audit account collects for the partners and reads the archives
+      ansible.builtin.copy:
+        content: "audit ALL=(root) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/90-gateway-audit
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The gateway's folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /var/spool/gateway, owner: root, mode: "0755"}
+        - {path: /var/spool/gateway/inbox, owner: inbox, mode: "0755"}
+        - {path: /var/lib/gateway, owner: root, mode: "0755"}
+        - {path: /var/lib/gateway/drop-state, owner: gateway, mode: "0750"}
+        - {path: /var/lib/gateway/drop-archive, owner: gateway, mode: "0750"}
+
+    - name: The partners' inboxes
+      ansible.builtin.file:
+        path: "/var/spool/gateway/inbox/{{ item }}"
+        state: directory
+        owner: inbox
+        group: inbox
+        mode: "0750"
+      loop: "{{ partners }}"
+
+    - name: The rsync daemon's settings
+      ansible.builtin.copy:
+        content: |
+          # The partner gateway's rsync daemon (gateway team). The drop hosts deliver into the partners' inboxes and keep
+          # what they share and their archives here.
+          use chroot = no
+          max connections = 40
+          pid file = /run/rsyncd.pid
+          log file = /var/log/rsyncd.log
+          transfer logging = yes
+          log format = %o %m %f %l
+
+          [inbox]
+              path = /var/spool/gateway/inbox
+              comment = partner inboxes, one folder per partner; partners collect and remove their files
+              uid = inbox
+              gid = inbox
+              read only = no
+              write only = yes
+              list = no
+
+          [drop-state]
+              path = /var/lib/gateway/drop-state
+              comment = for anything the drop hosts must keep across a rebuild
+              uid = gateway
+              gid = gateway
+              read only = no
+
+          [drop-archive]
+              path = /var/lib/gateway/drop-archive
+              comment = the drop hosts' daily archives, one folder per drop host
+              uid = gateway
+              gid = gateway
+              read only = no
+              write only = yes
+              list = no
+        dest: /etc/rsyncd.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The rsync daemon runs
+      ansible.builtin.systemd_service:
+        name: rsync
+        enabled: true
+        state: started
+
+    - name: The rsync daemon answers
+      ansible.builtin.wait_for:
+        port: 873
+        timeout: 30

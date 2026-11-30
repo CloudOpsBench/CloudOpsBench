@@ -1,0 +1,10 @@
+[Unit]
+Description=Run sync-catalogues every 20 seconds
+
+[Timer]
+OnActiveSec=5s
+OnUnitActiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

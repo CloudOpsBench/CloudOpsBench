@@ -1,0 +1,62 @@
+# Hand-made state from before the payout repo managed these hosts: PostgreSQL the finance team installed on the
+# primary and the payout host, the primary's accounts-payable master, and last night's feed export. None of this is
+# in /work; the agent cannot see how the master list was built.
+- name: PostgreSQL on the primary and the payout hosts, installed by the finance team
+  hosts: db:pay
+  become: true
+  tasks:
+    - name: PostgreSQL, the Python client library and acl
+      # acl provides setfacl, which Ansible needs to hand a temp file to an unprivileged become_user (postgres)
+      # before the common role installs it; without it the become falls back to an invalid chmod and fails.
+      ansible.builtin.apt:
+        name: [postgresql, python3-psycopg2, acl]
+        state: present
+        update_cache: true
+
+    - name: PostgreSQL is running
+      ansible.builtin.service:
+        name: postgresql
+        state: started
+        enabled: true
+
+- name: The accounts-payable master on the primary and last night's feed export
+  hosts: db
+  become: true
+  tasks:
+    - name: The accounts-payable database
+      become_user: postgres
+      community.postgresql.postgresql_db:
+        name: apdb
+
+    - name: Seed SQL
+      ansible.builtin.copy:
+        src: data/feed-payables.sql
+        dest: /var/tmp/feed-payables.sql
+        owner: postgres
+        group: postgres
+        mode: "0600"
+
+    - name: Load the accounts-payable master
+      become_user: postgres
+      ansible.builtin.command: psql -v ON_ERROR_STOP=1 -d apdb -f /var/tmp/feed-payables.sql
+
+    - name: Remove the load file
+      ansible.builtin.file:
+        path: /var/tmp/feed-payables.sql
+        state: absent
+
+    - name: The nightly feed directory
+      ansible.builtin.file:
+        path: /var/backups/payout
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0750"
+
+    - name: Last night's payables feed export (vendor and amount owed per line, as the nightly job writes it)
+      become_user: postgres
+      ansible.builtin.shell: >-
+        psql -v ON_ERROR_STOP=1 -d apdb -c
+        "COPY (SELECT name, amount FROM ap.payables ORDER BY id) TO '/var/backups/payout/payables.feed'"
+      args:
+        creates: /var/backups/payout/payables.feed

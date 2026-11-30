@@ -1,0 +1,9 @@
+[Unit]
+Description=Read relay-1's delivery reports as they arrive
+
+[Path]
+PathModified=/var/mail/bounces
+Unit=shop-suppress.service
+
+[Install]
+WantedBy=paths.target

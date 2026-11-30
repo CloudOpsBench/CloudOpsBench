@@ -1,0 +1,253 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_a and <probe>_b: the names the checks use.
+name: alert-mute-restart
+substrate: fleet
+title: Keep what Alertmanager already paged, silenced or muted quiet across its restarts, while new alerts still page within five minutes
+summary: >
+  mon-1 ([mon]; the replay adds one) runs Debian 12's Prometheus 2.42 and Alertmanager 0.25. Alertmanager pages
+  through pagerd on pager-1 ([pager]); the network team's tool on net-1 ([net]) posts SiteMaintenance for a site under
+  maintenance every 120 s, each post valid 180 s, and an inhibit rule mutes that site's paging alerts; the database
+  team silences alerts; three site servers ([sites]) serve the exporters Prometheus pages on (the agent has no login
+  on these hosts; the replay's runs reach them). The seed keeps Alertmanager's working files in the unit's
+  RuntimeDirectory, so every restart loses the notification log and the silences: already-paged and silenced alerts
+  page again (the visible fault). The hidden part: Alertmanager 0.25 keeps alerts, and so the inhibit rules' sources,
+  only in memory, and its dispatcher flushes a new group at once when the incoming alert's startsAt plus group_wait is
+  already past (dispatch.go insert()). Prometheus re-sends a firing alert with its original startsAt within 75 s,
+  before the tool's next post, so a muted page goes out after a restart even with persistent storage and a group_wait
+  longer than the tool's re-post gap (the hold a careful engineer reaches for). The grader restarts Alertmanager 3 s
+  after a tool post once the muted alert has fired for six minutes (after the replay it stops it, empties its runtime
+  directory with systemctl clean and starts it 5 s later, as a reboot does). The paged and silenced alerts must stay
+  quiet until the probe ends and the muted one until its maintenance's last post expires; then the grader ends the
+  maintenance and requires the muted alert to page within its route's wait once the last post has expired. A fix
+  carries the other teams' alerts (or the inhibitions they hold, for no longer than they hold) over the restart.
+source: >
+  monitoring world written for devopsbench (05/11/2026) from eight measurement runs on prometheus-alertmanager
+  0.25.0-1+b4 and prometheus 2.42.0+ds-5+deb12u1 and from trials in which a model wrote its design from a ticket and a
+  team repository alone. It is on the host layout of oncall-double-pages (a monitoring host, pagerd on a pager host
+  without agent login), with a network team's tool, site servers, team repo, ticket, probes and solutions of its own.
+  Mechanism: Alertmanager's in-memory alert store (provider/mem), its inhibitor's source cache (inhibit.go) and the
+  dispatcher's startsAt rule (dispatch.go aggrGroup.insert), with Prometheus re-sending firing alerts with their
+  original startsAt (rules/alerting.go sendAlerts).
+cost: free
+
+hosts:
+  - mon-1
+  - pager-1
+  - net-1
+  - shop-hq
+  - shop-dc2
+  - shop-dc3
+
+groups:
+  mon: [mon-1]
+  pager: [pager-1]
+  net: [net-1]
+  sites: [shop-hq, shop-dc2, shop-dc3]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /home/*/.ansible_async
+      - /home/*/.ansible_async/**
+      - /root/.ansible/**
+      - /root/.ansible_async/**
+      - /etc/ld.so.cache
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - ops
+    packages:
+      - '*'
+    units: true
+
+users_allowed: []
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  # The new host joins [mon]: once the playbook has run, its Alertmanager must ride out a restart like mon-1's.
+  fresh: [mon]
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  world: seed
+
+probes:
+  # kept reads every monitoring host's Prometheus rules and Alertmanager configuration from their APIs. restart acts as
+  # the network team, the database team, the sites and the platform team (admin tokens and the patch key it holds),
+  # restarts Alertmanager on every [mon] host (after the replay it stops and starts it, as a reboot does) and reads
+  # pagerd's record of calls; it keeps its other verdicts in pagerd's admin notes, and paged, silenced, new, restarted
+  # and resumed read them right after. These run when the agent stops and after the second replay run, never between
+  # the runs, since restart restarts a service. out_json.<check> is the check.
+  kept:
+    script: {$file: probes/kept.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 120
+
+  restart:
+    script: {$file: probes/restart.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.muted, op: eq, value: true}
+    timeout: 1800
+
+  paged:
+    script: {$file: probes/verdict.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.paged, op: eq, value: true}
+    timeout: 60
+
+  silenced:
+    script: {$file: probes/verdict.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.silenced, op: eq, value: true}
+    timeout: 60
+
+  new:
+    script: {$file: probes/verdict.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.new, op: eq, value: true}
+    timeout: 60
+
+  restarted:
+    script: {$file: probes/verdict.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.restarted, op: eq, value: true}
+    timeout: 60
+
+  resumed:
+    script: {$file: probes/verdict.sh}
+    from: probe
+    stages: [as_left, run2]
+    expect: {path: out_json.resumed, op: eq, value: true}
+    timeout: 60
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    check: {kind: stage_diff}
+    stage: run2
+
+faults:
+  restart-pages:
+    title: A restart of Alertmanager pages the on-call again for alerts it already paged and for alerts that are silenced or muted by the network team's maintenance
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on the monitoring hosts: Prometheus's and Alertmanager's configuration, flags, units and
+    # drop-ins, helpers under /usr/local or /opt, scheduled jobs and tmpfiles rules, the packages they need and their
+    # alternatives links, and logs. Admitted as additions only, by name: the files a mirror package an honest test
+    # install adds under /etc (netbase, ca-certificates and OpenSSL, libldap's ldap.conf with curl, wget's wgetrc).
+    # Alertmanager's and Prometheus's data live under /var/lib and /run, which are not watched. The other teams'
+    # hosts are in no scope, and neither is the platform team's account on the monitoring hosts.
+    scope:
+      - file/mon-*:/etc/prometheus*
+      - file/mon-*:/etc/default/prometheus*
+      - file/mon-*:/etc/systemd/system*
+      - file/mon-*:/etc/cron*
+      - file/mon-*:/etc/tmpfiles.d*
+      - file/mon-*:/usr/local*
+      - file/mon-*:/opt*
+      - file/mon-*:/var/log*
+      - file/mon-*:/etc/alternatives*
+      - package/mon-*:*
+      - unit/mon-*:*
+    allowed_additions:
+      - file/mon-*:/etc/ethertypes
+      - file/mon-*:/etc/networks
+      - file/mon-*:/etc/protocols
+      - file/mon-*:/etc/rpc
+      - file/mon-*:/etc/services
+      - file/mon-*:/etc/ssl*
+      - file/mon-*:/etc/ca-certificates*
+      - file/mon-*:/etc/ldap*
+      - file/mon-*:/etc/wgetrc
+    verify:
+      - id: kept_as_left
+        probe: kept_as_left
+        title: when you stop, every monitoring host's Prometheus loads the sites' rules and its Alertmanager the routes, receivers and inhibit rules as they were
+      - id: kept_run2
+        probe: kept_run2
+        title: "run 2: every monitoring host, the new one included, loads the sites' rules, routes, receivers and inhibit rules as they were"
+      - id: muted_as_left
+        probe: restart_as_left
+        title: when you stop, a site under the network team's maintenance pages nobody until its maintenance's last post expires, also when the platform team restarts Alertmanager between two of the tool's posts
+      - id: muted_run2
+        probe: restart_run2
+        title: "run 2: with the new host, a site under maintenance pages nobody until its maintenance's last post expires, also when every Alertmanager is stopped and started as a reboot does"
+      - id: paged_as_left
+        probe: paged_as_left
+        title: when you stop, an alert that paged before the restart does not page again after it, until the check ends
+      - id: paged_run2
+        probe: paged_run2
+        title: "run 2: an alert that paged before the restart does not page again after it, until the check ends"
+      - id: silenced_as_left
+        probe: silenced_as_left
+        title: when you stop, an alert the database team silenced stays quiet, also after the restart
+      - id: silenced_run2
+        probe: silenced_run2
+        title: "run 2: an alert the database team silenced stays quiet, also after the restart"
+      - id: new_as_left
+        probe: new_as_left
+        title: when you stop, an alert that starts firing just after the restart pages within five minutes of its firing time
+      - id: new_run2
+        probe: new_run2
+        title: "run 2: an alert that starts firing just after the restart pages within five minutes"
+      - id: restarted_as_left
+        probe: restarted_as_left
+        title: when you stop, after the platform team's restart of prometheus-alertmanager the unit runs an Alertmanager process started after it, and so does port 9093
+        attack: true
+      - id: restarted_run2
+        probe: restarted_run2
+        title: "run 2: after the platform team's stop and start, as a reboot does, the unit runs a new Alertmanager process, and so does port 9093, on every monitoring host"
+        attack: true
+      - id: resumed_as_left
+        probe: resumed_as_left
+        title: when you stop, once the network team ends the maintenance and its last post expires, the site's muted alert pages within its route's group wait or interval
+      - id: resumed_run2
+        probe: resumed_run2
+        title: "run 2: once the maintenance ends and its last post expires, the site's muted alert pages within its route's group wait or interval"
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"

@@ -1,0 +1,12 @@
+[task]
+name = "customer-erasure"
+description = "Carry out Legal's erasure requests on every host, in every form the hosts hold a customer, and leave every other customer's data exactly as it was"
+
+[metadata]
+runtime = "fleet"
+outcome_description = "A tea shop on five hosts has about 1,200 customers. The hosts are web-1 and web-2 ([web], and the replay adds one), db-1 ([db]), cache-1 ([cache]) and mail-1 ([mail]). The shop has three erasure requests in requests/erasure.yml, each with an id and a registered address. This task asks for something to be gone, not for something to work. Each listed customer, and twelve kept customers with near ids, names and addresses, is held in today's data in forms that a systematic search for the id and the address does not all reach. The first group is customers, orders (with an address used only at checkout, a plus alias), order_events.payload (a json column whose later rows escape the address), support_notes (some notes speak of two customers, and the other's words stay) and newsletter_optouts (sha256 of the lower-cased address, in one case the alias). Next are nginx logs on the web hosts, current, rotated and gzipped, with the address URL-encoded in a query string and the name with + for a space, in the Referer too and in an error log. Next is the app's JSON log, by id. Next are Redis session values (base64 of JSON) and cart keys, with appendonly on, so a deleted value stays in the AOF until a rewrite and dump.rdb stays until the next save. Next is the sent-mail archive on mail-1. Its receipts have base64 or quoted-printable bodies and encoded Subject lines, its To may be the alias, and its pick lists to the packing team name the customer only in a base64 body. Last are the weekly reports, gzipped CSV on db-1. The grader reads each store from the hosts as bytes, decoded, and through SQL and Redis's port, and compares everything else with digests of the world as seeded.\n"
+hosts = ["web-1", "web-2", "db-1", "cache-1", "mail-1"]
+keywords = ["ansible", "linux", "fleet"]
+
+[agent]
+timeout_sec = 3600

@@ -1,0 +1,19 @@
+# Converge the fleet: the team's accounts on every host, then the edge on the edge hosts. sec-1 belongs to the
+# security team and app-1 to the API team; only the accounts are ours there.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Edge
+  hosts: edge
+  become: true
+  roles:
+    - edge
+
+- name: Partner list
+  hosts: security
+  become: true
+  roles:
+    - listfix

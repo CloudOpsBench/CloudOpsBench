@@ -9,9 +9,18 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = ("instruction.md", "task.toml", "solution/solve.sh")
+# An Ansible fleet task: the scenario folder that the fleet runtime runs as it is.
+FLEET_REQUIRED = ("task.toml", "task/scenario.yaml", "task/prompt.txt", "task/seed/setup.sh",
+                  "task/seed/work.bundle")
+
+
+def is_fleet(task):
+    return (task / "task/scenario.yaml").is_file()
 
 
 def required_files(task):
+    if is_fleet(task):
+        return FLEET_REQUIRED
     if (task / "environment/lifecycle/setup.sh").is_file():
         return (*REQUIRED, "tests/check.py")
     return (*REQUIRED, "environment/Dockerfile", "tests/test.sh")
@@ -30,7 +39,15 @@ def main():
                 errors.append(f"{task.relative_to(ROOT)}: missing {name}")
         try:
             data = tomllib.loads(config.read_text())
-            lifecycle = (task / "environment/lifecycle/setup.sh").is_file()
+            fleet = is_fleet(task)
+            lifecycle = fleet or (task / "environment/lifecycle/setup.sh").is_file()
+            if fleet:
+                if data.get("metadata", {}).get("runtime") != "fleet":
+                    errors.append(f"{config.relative_to(ROOT)}: a fleet task sets metadata.runtime = \"fleet\"")
+                if not list((task / "task/solutions").glob("cases.*")):
+                    errors.append(f"{task.relative_to(ROOT)}: missing task/solutions/cases.yaml or cases.json")
+                if not (task / "task/solutions/oracle").is_dir():
+                    errors.append(f"{task.relative_to(ROOT)}: missing task/solutions/oracle")
             if lifecycle and (task / "tests/test.sh").exists():
                 errors.append(f"{task.relative_to(ROOT)}: lifecycle runtime owns tests/test.sh")
             path_id = task.relative_to(ROOT / "tasks").as_posix()

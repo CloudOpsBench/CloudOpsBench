@@ -1,0 +1,17 @@
+[Unit]
+Description=The shop's proxy for its calls to the stock service (SHOP-3188)
+After=network-online.target
+Wants=network-online.target
+Before=shop-app.service
+
+[Service]
+User=www-data
+Group=www-data
+RuntimeDirectory=shop-stock-proxy
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/shop-app/stock-proxy.conf -g "daemon off;"
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

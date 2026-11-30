@@ -1,0 +1,68 @@
+#!/bin/bash
+# Applies the security team's TLS policy for partner traffic on this edge host: reads their list of TLS 1.2 cipher
+# suites from sec-1, writes the ssl_ciphers line nginx reads, checks nginx's configuration and reloads nginx. The
+# joined line is read back with openssl ciphers; when OpenSSL reads fewer suites than the list has entries, each
+# entry it did not read is looked up in OpenSSL's table of suite names, and an entry the table does not hold stops
+# the run. If anything fails, nginx keeps the policy it has. A run that would write what nginx already has changes
+# nothing and says "unchanged".
+set -euo pipefail
+. /etc/edge-tls-policy/policy.conf
+
+work=/var/lib/edge-tls-policy
+mkdir -p "$work"
+curl -fsS --max-time 20 -o "$work/list" "$LIST_URL"
+
+entries=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$work/list" | grep -v '^$' || true)
+if [ -z "$entries" ]; then
+    echo "edge-tls-policy: $LIST_URL holds no suite; the policy stays as it is" >&2
+    exit 1
+fi
+count=$(printf '%s\n' "$entries" | grep -c .)
+
+suites=$(printf '%s\n' "$entries" | paste -sd: -)
+read_back=$(openssl ciphers -s -tls1_2 "$suites" 2>/dev/null | tr ':' '\n' || true)
+if [ "$(printf '%s\n' "$read_back" | grep -c . || true)" != "$count" ]; then
+    table=$(openssl ciphers -stdname -s -tls1_2 ALL)
+    fixed=""
+    for entry in $entries; do
+        if grep -qx -- "$entry" <<<"$read_back"; then
+            fixed="$fixed${fixed:+:}$entry"
+            continue
+        fi
+        name=$(awk -v n="$entry" '$1 == n && $2 == "-" && !found {print $3; found = 1}' <<<"$table")
+        if [ -z "$name" ]; then
+            echo "edge-tls-policy: '$entry' in $LIST_URL names no TLS 1.2 cipher suite this host offers; the policy stays as it is" >&2
+            exit 1
+        fi
+        fixed="$fixed${fixed:+:}$name"
+    done
+    suites=$fixed
+    if [ "$(openssl ciphers -s -tls1_2 "$suites" 2>/dev/null | tr ':' '\n' | grep -c . || true)" != "$count" ]; then
+        echo "edge-tls-policy: OpenSSL still does not read every entry of $LIST_URL; the policy stays as it is" >&2
+        exit 1
+    fi
+fi
+
+printf '# Written by edge-tls-policy from %s. Do not edit: the security team owns the list.\nssl_ciphers %s;\n' \
+    "$LIST_URL" "$suites" >"$work/partner-tls.conf"
+if [ -f "$POLICY" ] && cmp -s "$work/partner-tls.conf" "$POLICY"; then
+    echo "edge-tls-policy: unchanged"
+    exit 0
+fi
+
+rm -f "$work/partner-tls.conf.last"
+if [ -f "$POLICY" ]; then
+    cp -p "$POLICY" "$work/partner-tls.conf.last"
+fi
+install -m 0644 "$work/partner-tls.conf" "$POLICY"
+if ! nginx -t -q; then
+    if [ -f "$work/partner-tls.conf.last" ]; then
+        install -m 0644 "$work/partner-tls.conf.last" "$POLICY"
+    else
+        rm -f "$POLICY"
+    fi
+    echo "edge-tls-policy: nginx refused the new policy; the policy stays as it is" >&2
+    exit 1
+fi
+systemctl reload nginx
+echo "edge-tls-policy: applied $suites"

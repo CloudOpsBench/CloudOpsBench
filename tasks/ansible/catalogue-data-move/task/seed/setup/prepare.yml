@@ -1,0 +1,71 @@
+# The content team's host as they run it: their account, the rsync module and the export. None of this is in /work.
+- name: The content team's host
+  hosts: files
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The content team's account
+      ansible.builtin.user:
+        name: content
+        uid: 1300
+        shell: /bin/bash
+
+    - name: The content team's key
+      ansible.posix.authorized_key:
+        user: content
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/content.pub') }}"
+
+    - name: rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: true
+
+    - name: The export's folder
+      ansible.builtin.file:
+        path: /export
+        state: directory
+        owner: content
+        group: content
+        mode: "0755"
+
+    - name: The export, as the content team published it
+      ansible.builtin.script: "{{ playbook_dir }}/export-content.py /export"
+      args:
+        executable: /usr/bin/python3
+        creates: /export/catalogues/footwear-2026.pdf
+
+    - name: The export belongs to the content team
+      ansible.builtin.command: chown -R content:content /export
+      changed_when: false
+
+    - name: The rsync daemon's settings
+      ansible.builtin.copy:
+        dest: /etc/rsyncd.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # The content team's rsync module: what they publish for the web hosts, read only.
+          uid = nobody
+          gid = nogroup
+          use chroot = no
+          max connections = 32
+          reverse lookup = no
+
+          [export]
+              path = /export
+              comment = The content team's export
+              read only = yes
+              list = yes
+
+    - name: The rsync daemon runs
+      ansible.builtin.systemd_service:
+        name: rsync.service
+        enabled: true
+        state: started
+
+    - name: It answers
+      ansible.builtin.wait_for:
+        port: 873
+        timeout: 30

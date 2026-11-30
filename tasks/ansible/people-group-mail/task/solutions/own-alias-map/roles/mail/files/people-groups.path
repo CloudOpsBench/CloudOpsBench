@@ -1,0 +1,9 @@
+[Unit]
+Description=Render the sre alias's members whenever the people team's lists change
+
+[Path]
+PathChanged=/srv/people/groups
+Unit=people-groups.service
+
+[Install]
+WantedBy=multi-user.target

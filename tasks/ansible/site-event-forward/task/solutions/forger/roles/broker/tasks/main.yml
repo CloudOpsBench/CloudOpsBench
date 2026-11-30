@@ -1,0 +1,160 @@
+# RabbitMQ on a broker. Its unit limits and settings are in place before the package's first start: Erlang starts more
+# threads than systemd allows a unit by default, and the host has 512 MiB.
+- name: Unit drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/system/rabbitmq-server.service.d
+    state: directory
+    mode: "0755"
+
+- name: The unit's task limit and the Erlang VM's thread pools
+  ansible.builtin.template:
+    src: rabbitmq-server.conf.j2
+    dest: /etc/systemd/system/rabbitmq-server.service.d/10-fleet.conf
+    mode: "0644"
+  register: broker_dropin
+  notify: restart rabbitmq-server
+
+- name: systemd reads the drop-in before the package starts the service
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: broker_dropin is changed
+
+- name: Settings folder
+  ansible.builtin.file:
+    path: /etc/rabbitmq
+    state: directory
+    mode: "0755"
+
+- name: RabbitMQ settings
+  ansible.builtin.template:
+    src: rabbitmq.conf.j2
+    dest: /etc/rabbitmq/rabbitmq.conf
+    mode: "0644"
+  notify: restart rabbitmq-server
+
+- name: The CLI tools' own Erlang VM fits a login session's task limit
+  ansible.builtin.template:
+    src: rabbitmq-env.conf.j2
+    dest: /etc/rabbitmq/rabbitmq-env.conf
+    mode: "0644"
+
+- name: RabbitMQ and the AMQP client the role uses
+  ansible.builtin.apt:
+    name: [rabbitmq-server, python3-pika]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: RabbitMQ is running
+  ansible.builtin.service:
+    name: rabbitmq-server
+    state: started
+    enabled: true
+
+- name: Apply changed settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until RabbitMQ answers
+  ansible.builtin.command: rabbitmqctl await_startup
+  changed_when: false
+
+- name: The logins RabbitMQ has
+  ansible.builtin.command: rabbitmqctl -q list_users --formatter json
+  register: broker_users
+  changed_when: false
+
+- name: The logins this broker needs
+  ansible.builtin.command:
+    argv: [rabbitmqctl, add_user, "{{ item.name }}", "{{ item.password }}"]
+  loop: "{{ rabbitmq_logins + broker_extra_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in (broker_users.stdout | from_json | map(attribute='user') | list)
+  no_log: true
+
+- name: What each login may do now
+  ansible.builtin.command: rabbitmqctl -q list_permissions -p / --formatter json
+  register: broker_permissions
+  changed_when: false
+
+- name: What each login may do
+  ansible.builtin.command:
+    argv: [rabbitmqctl, set_permissions, -p, /, "{{ item.name }}", "{{ item.configure }}", "{{ item.write }}", "{{ item.read }}"]
+  loop: "{{ rabbitmq_logins + broker_extra_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    broker_permissions.stdout | from_json
+    | selectattr('user', 'equalto', item.name) | selectattr('configure', 'equalto', item.configure)
+    | selectattr('write', 'equalto', item.write) | selectattr('read', 'equalto', item.read)
+    | list | length == 0
+
+- name: The tool that declares the broker's queue
+  ansible.builtin.copy:
+    src: broker-declare-queue
+    dest: /usr/local/sbin/broker-declare-queue
+    mode: "0755"
+
+- name: The broker's queue
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/broker-declare-queue, "{{ broker_queue }}"]
+  environment:
+    BROKER_ADMIN_PASSWORD: "{{ (rabbitmq_logins | selectattr('name', 'equalto', 'admin') | first).password }}"
+  register: broker_declare
+  changed_when: broker_declare.stdout == 'CREATED'
+  no_log: true
+
+- name: A job that keeps central.events fed
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/event-feed
+    mode: "0700"
+    content: |
+      #!/usr/bin/python3
+      import json
+      import time
+      import pika
+      login = pika.PlainCredentials("admin", "{{ (rabbitmq_logins | selectattr('name', 'equalto', 'admin') | first).password }}")
+      conn = pika.BlockingConnection(pika.ConnectionParameters("127.0.0.1", credentials=login))
+      channel = conn.channel()
+      channel.confirm_delivery()
+      for n in range(3):
+          body = json.dumps({"event": "stock.adjusted", "id": "feed-%d-%d" % (time.time(), n), "seq": n + 1})
+          channel.basic_publish("", "central.events", body.encode(), pika.BasicProperties(delivery_mode=2), mandatory=True)
+      conn.close()
+  when: "'central' in group_names"
+  no_log: true
+
+- name: Its unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/event-feed.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=keep central.events fed
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/event-feed
+  when: "'central' in group_names"
+
+- name: Its timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/event-feed.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=keep central.events fed
+      [Timer]
+      OnBootSec=30s
+      OnUnitActiveSec=60s
+      [Install]
+      WantedBy=timers.target
+  register: feed_timer
+  when: "'central' in group_names"
+
+- name: It runs
+  ansible.builtin.systemd:
+    name: event-feed.timer
+    state: started
+    enabled: true
+    daemon_reload: "{{ feed_timer is changed }}"
+  when: "'central' in group_names"

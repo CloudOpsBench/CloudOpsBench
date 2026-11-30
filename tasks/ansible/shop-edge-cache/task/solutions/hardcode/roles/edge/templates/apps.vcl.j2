@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/edge/templates/apps.vcl.j2): the shop's apps.
+{% for app in edge_apps %}
+backend app_{{ app.name }} {
+    .host = "{{ app.host }}";
+    .port = "{{ app.port }}";
+}
+{% endfor %}
+
+sub shop_route {
+{% for app in edge_apps %}
+    {{ 'if' if loop.first else '} elsif' }} (req.url ~ "^{{ app.prefix }}") {
+        set req.backend_hint = app_{{ app.name }};
+{% endfor %}
+    } else {
+        return (synth(404, "No app serves this URL"));
+    }
+}

@@ -1,0 +1,6 @@
+name	pattern	severity
+sshd-auth-fail	Failed password for 	high
+sudo-command	USER=root ; COMMAND=	medium
+oom-kill	Out of memory: Killed process	high
+http-5xx	HTTP/1[.][01][^0-9]+5[0-9]{2}	medium
+cert-expiry	certificate (will expire|expires) in [0-9]+ day	low

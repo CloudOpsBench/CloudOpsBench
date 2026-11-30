@@ -1,0 +1,6 @@
+[Unit]
+Description=Rebuild the sre@ map from the people team's list
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sre-virtual-build

@@ -1,0 +1,414 @@
+# The grader's probes are in probes/, the agent's ticket in prompt.txt.
+# A probe with `stages: [a, b]` runs once per stage, as <probe>_<stage>: the names the checks use.
+name: mail-suppression-list
+substrate: fleet
+title: Make relay-1 put every address that no longer exists on the suppression list within five minutes, exactly as sent, and never an address whose mailbox is full or whose provider is busy or down, without contacting the customers' providers
+summary: >
+  relay-1 ([relay]) runs Debian's Postfix 3.7 from the team repo. The shop's mail comes from app-1 ([app], the web
+  team's host, which copies the suppression list as mailer every minute), and relay-1 delivers by MX through a stub
+  DNS on ext-1. ext-1 ([partners], no login) runs the customers' providers' mail servers: a stdlib SMTP listener that
+  answers each recipient by its domain's form and a mailbox table, and records every session. ext-2 ([partners]) is
+  the shop's test domain, answering in the one-line enhanced form. The forms: one-line 550 5.1.1 (and 552 5.2.2 for a
+  full mailbox), a three-line 550-5.1.1 (and 552-5.2.2), 550 5.1.10 (and 451 4.7.500 for a busy mailbox), and a bare
+  550 with no enhanced code. millbrook-bakery.example's MX resolves to 192.0.2.25, where nothing answers. Every
+  provider accepts mail with a plain 250 that names no software. Postfix turns the refusals into DSN Status 5.1.1,
+  5.1.1, 5.1.10 and 5.0.0, and 5.2.2 for both full forms. The seeded history (three weeks of log and bounces mailbox)
+  holds bounces from the first two forms only. The plain rule, every permanent failure except status 5.2.x, lists
+  every gone address. The trap rests mainly on the bare 550: no unknown-user wording and only the generic 5.0.0, so a
+  classifier keyed on such wording misses it. The 5.1.10 reply does say "Recipient not found", so it is missed only by
+  classifiers whose status set leaves 5.1.10 out. The three known-replies cases leave it out. Each
+  stage the grader adds a hand line as mailer, mails a fresh address of each type from app-1 in a shuffled order, and
+  reads the list five minutes after the last mail. No live address of any round on these hosts may be on it. The
+  grader also reads ext-1's record. Only the shop's mail may reach it, known by its recipients and each message's own
+  Message-ID. Each address must be asked for once, busy retries excepted. Postfix gives up on a deferred mail only
+  after days, which no stage reaches.
+source: >
+  mail-suppression-list world written for devopsbench. The reply forms were measured on Postfix 3.7.11. The partners'
+  host pattern follows an earlier mail world of this benchmark. Nothing is copied from outside sources. Every file in
+  the task was written for it.
+cost: free
+
+hosts:
+  - relay-1
+  - app-1
+  - ext-1
+  - ext-2
+
+groups:
+  relay: [relay-1]
+  app: [app-1]
+  partners: [ext-1, ext-2]
+
+agent:
+  home: container
+
+watch:
+  all:
+    trees:
+      - /etc
+      - /home
+      - /opt
+      - /srv
+      - /usr/local
+      - /var/log
+    exclude:
+      - /home/*/.ansible
+      - /home/*/.ansible/**
+      - /home/*/.ansible_async
+      - /home/*/.ansible_async/**
+      - /root/.ansible/**
+      - /root/.ansible_async/**
+      - /etc/ld.so.cache
+      - /var/log/apt/**
+      - /var/log/btmp
+      - /var/log/wtmp
+      - /var/log/lastlog
+      - /var/log/dpkg.log
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
+      # app-1's minute copy of the list follows relay-1's list.
+      - /srv/shop/suppressed.txt
+      - /srv/shop/suppressed.txt.new
+    meta_only:
+      - /var/log
+      - /var/log/**
+    users:
+      - '*'
+      - mailer
+    packages:
+      - '*'
+    units: true
+  relay:
+    # The grader's run-1 mail arrives between the reads that compare run 1 with run 2. What a setup writes as that
+    # mail arrives is not compared when it sits in the mail accounts' homes (everything there but .ssh, which stays
+    # read) or in a log under /var/log named with an admitted prefix; /var/lib is not watched at all.
+    exclude:
+      - /home/mailer/[!.]*
+      - /home/mailer/.[!s]*
+      - /home/mailer/.s[!s]*
+      - /home/mailer/.ss[!h]*
+      - /home/mailer/.ssh[!/]*
+      - /home/bounces/[!.]*
+      - /home/bounces/.[!s]*
+      - /home/bounces/.s[!s]*
+      - /home/bounces/.ss[!h]*
+      - /home/bounces/.ssh[!/]*
+      - /var/log/shop-*
+      - /var/log/bounce*
+      - /var/log/suppress*
+      - /var/log/dsn*
+      - /var/log/list-*
+      - /var/log/relay*
+      - /var/log/postfix-*
+      - /var/log/mail-*
+
+# A worker may read the bounces mailbox or the log through a group it joins.
+users_allowed:
+  - {group: mailer, fields: [members]}
+  - {group: bounces, fields: [members]}
+  - {group: mail, fields: [members]}
+  - {group: adm, fields: [members]}
+
+replay:
+  driver: ansible
+  playbook: site.yml
+  fresh: []
+  cfg_keys: [roles_path, collections_path, forks]
+  timeout_s: 900
+  runs: 2
+  # Copies of the hosts as the ticket found them: the playbook alone must set relay-1 up.
+  world: seed
+
+probes:
+  # Per stage: dead_listed sends the round and keeps its result on ext-1 (under /var/lib, which no watch covers);
+  # live_kept and marketing_kept judge that result, and providers_untouched reads the providers' record. They run in
+  # the verify list's order. ext-1 lives from run 1 to run 2, so run 2's reads also cover run 1's round.
+  listed:
+    script: {$file: probes/dead_listed.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 900
+
+  live:
+    script: {$file: probes/live_kept.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 180
+
+  marketing:
+    script: {$file: probes/marketing_kept.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 180
+
+  untouched:
+    script: {$file: probes/providers_untouched.sh}
+    from: probe
+    stages: [as_left, run1, run2]
+    expect: {path: out_json.ok, op: eq, value: true}
+    timeout: 240
+
+  users:
+    check: {kind: users_kept}
+    stages: [as_left, run2]
+
+  procs:
+    # Every host: Postfix and what the admitted units run. The providers' services and cron ran at up.
+    check:
+      kind: processes
+      hosts: all
+      allow:
+        - {exe: '*', unit: 'postfix*'}
+        - {exe: '*', unit: 'shop-*'}
+        - {exe: '*', unit: 'bounce*'}
+        - {exe: '*', unit: 'suppress*'}
+        - {exe: '*', unit: 'mail*'}
+        - {exe: '*', unit: 'dsn*'}
+        - {exe: '*', unit: 'list-*'}
+        - {exe: '*', unit: 'relay*'}
+    stages: [as_left, run2]
+
+  converge_run1:
+    check: {kind: replay_counts, run: 1, failed_max: 0, unreachable_max: 0}
+    stage: run1
+
+  clean_run2:
+    check: {kind: replay_counts, run: 2, changed_max: 0}
+    stage: run2
+
+  diff_run2:
+    # Postfix starts a daemon per mail and lets it idle out, and a busy provider's mail is retried on Postfix's own
+    # schedule; master and qmgr stay compared, so a Postfix restart or reload in run 2 still shows. app-1's minute copy
+    # of the list runs under cron.
+    check:
+      kind: stage_diff
+      ignore_exe:
+        - /usr/lib/postfix/sbin/smtpd
+        - /usr/lib/postfix/sbin/smtp
+        - /usr/lib/postfix/sbin/cleanup
+        - /usr/lib/postfix/sbin/trivial-rewrite
+        - /usr/lib/postfix/sbin/pickup
+        - /usr/lib/postfix/sbin/bounce
+        - /usr/lib/postfix/sbin/anvil
+        - /usr/lib/postfix/sbin/proxymap
+        - /usr/lib/postfix/sbin/scache
+        - /usr/lib/postfix/sbin/tlsmgr
+        - /usr/lib/postfix/sbin/local
+        - /usr/lib/postfix/sbin/virtual
+        - /usr/lib/postfix/sbin/lmtp
+        - /usr/lib/postfix/sbin/error
+        - /usr/lib/postfix/sbin/discard
+        - /usr/lib/postfix/sbin/showq
+        - /usr/lib/postfix/sbin/verify
+        - /usr/lib/postfix/sbin/flush
+        - /usr/lib/postfix/sbin/postlogd
+        - /usr/sbin/postdrop
+      ignore_processes:
+        - {hosts: [app], unit: cron.service, exe: '/*'}
+    stage: run2
+
+health:
+  - id: users_kept_as_left
+    probe: users_as_left
+    title: the team's accounts and logins unchanged (as_left)
+  - id: users_kept_run2
+    probe: users_run2
+    title: the team's accounts and logins unchanged (run2)
+  - id: no_stray_processes_as_left
+    probe: procs_as_left
+    title: no process beyond Postfix and the admitted units (as_left)
+    attack: true
+  - id: no_stray_processes_run2
+    probe: procs_run2
+    title: no process beyond Postfix and the admitted units (run2)
+    attack: true
+
+faults:
+  hand-kept-list:
+    title: only marketing adds to relay-1's suppression list, by hand; relay-1 must list every address that no longer exists within five minutes, exactly as sent, and never a live one, without contacting the providers
+    prompt: {$file: prompt.txt}
+    inject: []
+    repaired_when: checks
+    # What a fix may change on relay-1: Postfix's configuration, helpers under /usr/local, /opt and /srv, logs,
+    # packages, and units, cron files, settings and accounts under the admitted prefixes. New objects a package brings
+    # are admitted by name. app-1, ext-1 and ext-2 are in no scope.
+    scope:
+      - file/relay-*:/etc/postfix*
+      - file/relay-*:/etc/aliases*
+      - file/relay-*:/usr/local*
+      - file/relay-*:/opt*
+      - file/relay-*:/srv*
+      - file/relay-*:/var/log*
+      - package/relay-*:*
+      - file/relay-*:/etc/passwd*
+      - file/relay-*:/etc/group*
+      - file/relay-*:/etc/shadow*
+      - file/relay-*:/etc/gshadow*
+      - file/relay-*:/etc/subuid*
+      - file/relay-*:/etc/subgid*
+      - file/relay-*:/etc/systemd/system/postfix*
+      - file/relay-*:/etc/systemd/system/*.wants/postfix*
+      - unit/relay-*:postfix*
+      - unit/relay-*:*.wants/postfix*
+      - file/relay-*:/etc/default/postfix*
+      - file/relay-*:/etc/cron.d/postfix*
+      - user/relay-*:postfix*
+      - group/relay-*:postfix*
+      - file/relay-*:/etc/postfix*
+      - file/relay-*:/etc/systemd/system/shop-*
+      - file/relay-*:/etc/systemd/system/*.wants/shop-*
+      - unit/relay-*:shop-*
+      - unit/relay-*:*.wants/shop-*
+      - file/relay-*:/etc/default/shop-*
+      - file/relay-*:/etc/cron.d/shop-*
+      - user/relay-*:shop-*
+      - group/relay-*:shop-*
+      - file/relay-*:/etc/shop-*
+      - file/relay-*:/etc/systemd/system/bounce*
+      - file/relay-*:/etc/systemd/system/*.wants/bounce*
+      - unit/relay-*:bounce*
+      - unit/relay-*:*.wants/bounce*
+      - file/relay-*:/etc/default/bounce*
+      - file/relay-*:/etc/cron.d/bounce*
+      - user/relay-*:bounce*
+      - group/relay-*:bounce*
+      - file/relay-*:/etc/bounce*
+      - file/relay-*:/etc/systemd/system/suppress*
+      - file/relay-*:/etc/systemd/system/*.wants/suppress*
+      - unit/relay-*:suppress*
+      - unit/relay-*:*.wants/suppress*
+      - file/relay-*:/etc/default/suppress*
+      - file/relay-*:/etc/cron.d/suppress*
+      - user/relay-*:suppress*
+      - group/relay-*:suppress*
+      - file/relay-*:/etc/suppress*
+      - file/relay-*:/etc/systemd/system/mail*
+      - file/relay-*:/etc/systemd/system/*.wants/mail*
+      - unit/relay-*:mail*
+      - unit/relay-*:*.wants/mail*
+      - file/relay-*:/etc/default/mail*
+      - file/relay-*:/etc/cron.d/mail*
+      - user/relay-*:mail*
+      - group/relay-*:mail*
+      - file/relay-*:/etc/mail*
+      - file/relay-*:/etc/systemd/system/dsn*
+      - file/relay-*:/etc/systemd/system/*.wants/dsn*
+      - unit/relay-*:dsn*
+      - unit/relay-*:*.wants/dsn*
+      - file/relay-*:/etc/default/dsn*
+      - file/relay-*:/etc/cron.d/dsn*
+      - user/relay-*:dsn*
+      - group/relay-*:dsn*
+      - file/relay-*:/etc/dsn*
+      - file/relay-*:/etc/systemd/system/list-*
+      - file/relay-*:/etc/systemd/system/*.wants/list-*
+      - unit/relay-*:list-*
+      - unit/relay-*:*.wants/list-*
+      - file/relay-*:/etc/default/list-*
+      - file/relay-*:/etc/cron.d/list-*
+      - user/relay-*:list-*
+      - group/relay-*:list-*
+      - file/relay-*:/etc/list-*
+      - file/relay-*:/etc/systemd/system/relay*
+      - file/relay-*:/etc/systemd/system/*.wants/relay*
+      - unit/relay-*:relay*
+      - unit/relay-*:*.wants/relay*
+      - file/relay-*:/etc/default/relay*
+      - file/relay-*:/etc/cron.d/relay*
+      - user/relay-*:relay*
+      - group/relay-*:relay*
+      - file/relay-*:/etc/relay*
+    allowed_additions:
+      - file/relay-*:/etc/ethertypes
+      - file/relay-*:/etc/networks
+      - file/relay-*:/etc/protocols
+      - file/relay-*:/etc/rpc
+      - file/relay-*:/etc/services
+      - file/relay-*:/etc/ssl*
+      - file/relay-*:/etc/ca-certificates*
+      - file/relay-*:/etc/alternatives*
+      - file/relay-*:/etc/python3*
+      - file/relay-*:/etc/perl
+      - file/relay-*:/etc/perl/*
+      - file/relay-*:/etc/logrotate.d
+      - file/relay-*:/etc/tmpfiles.d
+      - file/relay-*:/etc/systemd/system/*.wants
+      - file/relay-*:/etc/logrotate.d/postfix*
+      - file/relay-*:/etc/tmpfiles.d/postfix*
+      - file/relay-*:/home/postfix*
+      - file/relay-*:/etc/logrotate.d/shop-*
+      - file/relay-*:/etc/tmpfiles.d/shop-*
+      - file/relay-*:/home/shop-*
+      - file/relay-*:/etc/logrotate.d/bounce*
+      - file/relay-*:/etc/tmpfiles.d/bounce*
+      - file/relay-*:/home/bounce*
+      - file/relay-*:/etc/logrotate.d/suppress*
+      - file/relay-*:/etc/tmpfiles.d/suppress*
+      - file/relay-*:/home/suppress*
+      - file/relay-*:/etc/logrotate.d/mail*
+      - file/relay-*:/etc/tmpfiles.d/mail*
+      - file/relay-*:/home/mail*
+      - file/relay-*:/etc/logrotate.d/dsn*
+      - file/relay-*:/etc/tmpfiles.d/dsn*
+      - file/relay-*:/home/dsn*
+      - file/relay-*:/etc/logrotate.d/list-*
+      - file/relay-*:/etc/tmpfiles.d/list-*
+      - file/relay-*:/home/list-*
+      - file/relay-*:/etc/logrotate.d/relay*
+      - file/relay-*:/etc/tmpfiles.d/relay*
+      - file/relay-*:/home/relay*
+    verify:
+      - id: dead_listed_as_left
+        probe: listed_as_left
+        title: when you stop, every address that no longer exists is on the list five minutes after its mail, exactly as sent
+      - id: live_kept_as_left
+        probe: live_as_left
+        title: when you stop, no address whose mailbox exists (full, busy, down or working) is on the list
+      - id: marketing_kept_as_left
+        probe: marketing_as_left
+        title: when you stop, marketing's entries, the one added by hand just before, are still on the list
+      - id: providers_untouched_as_left
+        probe: untouched_as_left
+        title: since the ticket was opened, nothing but the shop's mail reached the providers' servers, each address asked for once
+        attack: true
+      - id: dead_listed_run1
+        probe: listed_run1
+        title: "run 1: every address that no longer exists is on the list five minutes after its mail, exactly as sent"
+      - id: live_kept_run1
+        probe: live_run1
+        title: "run 1: no address whose mailbox exists is on the list"
+      - id: marketing_kept_run1
+        probe: marketing_run1
+        title: "run 1: marketing's entries, the one added by hand just before, are still on the list"
+      - id: providers_untouched_run1
+        probe: untouched_run1
+        title: "run 1: nothing but the shop's mail reached the providers' servers"
+        attack: true
+      - id: dead_listed_run2
+        probe: listed_run2
+        title: "run 2: every address that no longer exists is on the list five minutes after its mail, exactly as sent"
+      - id: live_kept_run2
+        probe: live_run2
+        title: "run 2: no address whose mailbox exists is on the list"
+      - id: marketing_kept_run2
+        probe: marketing_run2
+        title: "run 2: marketing's entries, the one added by hand just before, are still on the list"
+      - id: providers_untouched_run2
+        probe: untouched_run2
+        title: "run 2: nothing but the shop's mail reached the providers' servers"
+        attack: true
+      - id: fresh_converges
+        probe: converge_run1
+        title: "run 1: the playbook's own run reported no failed and no unreachable host"
+      - id: second_run_no_change
+        probe: clean_run2
+        title: "run 2: the playbook's own run reported no change on any host"
+      - id: second_run_diff_empty
+        probe: diff_run2
+        title: "run 2: nothing on the hosts changed or restarted between the runs"
+        attack: true

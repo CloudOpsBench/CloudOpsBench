@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+# Writes the jump routes for the hosts in the infra team's CMDB export: one Host block per host, with the address the
+# bastion reaches it at and the bastion to go through. The Host line carries the name as the CMDB lists it and, when
+# that differs, the same name in small letters, so either spelling reaches the host. The whole file is replaced, so a
+# host removed from the CMDB loses its route.
+import csv
+import io
+import os
+import re
+import sys
+import tempfile
+import urllib.request
+
+FIELD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
+
+
+def settings(path="/etc/jump-routes.conf"):
+    out = {}
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                out[key.strip()] = value.strip()
+    return out
+
+
+def main():
+    conf = settings()
+    url, routes_file = conf["CMDB_URL"], conf["ROUTES_FILE"]
+    with urllib.request.urlopen(url, timeout=20) as resp:
+        text = resp.read().decode("utf-8")
+    blocks = []
+    for row in csv.reader(io.StringIO(text)):
+        if not row or not row[0] or row[0] == "name" or row[0].startswith("#"):
+            continue
+        name, address, jump = (row + ["", "", ""])[:3]
+        if not all(FIELD.fullmatch(f) for f in (name, address, jump)):
+            print("skipping a CMDB entry with an unusable field: %s" % ",".join(row[:3]), file=sys.stderr)
+            continue
+        names = name if name.lower() == name else "%s %s" % (name, name.lower())
+        blocks.append("\nHost %s\n    HostName %s\n    ProxyJump %s\n" % (names, address, jump))
+    if not blocks:
+        print("the CMDB export lists no host; keeping the routes in place", file=sys.stderr)
+        return 1
+    body = ("# Jump routes from the CMDB export (%s).\n# Written by jump-routes-sync; a change made here is lost at its "
+            "next run.\n" % url) + "".join(blocks)
+    try:
+        with open(routes_file) as fh:
+            if fh.read() == body:
+                print("%d routes from %s" % (len(blocks), url))
+                return 0
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(routes_file), prefix=".jump-routes.")
+    with os.fdopen(fd, "w") as fh:
+        fh.write(body)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, routes_file)
+    print("%d routes from %s" % (len(blocks), url))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

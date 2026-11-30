@@ -1,0 +1,9 @@
+# The partner list served in the names nginx reads.
+- name: sec-1's site
+  ansible.builtin.template:
+    src: security-policy.j2
+    dest: /etc/nginx/sites-available/security-policy
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload sec nginx

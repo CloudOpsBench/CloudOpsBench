@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/monitoring).
+[Unit]
+Description=Bring the teams' alert rules into Prometheus and Alertmanager
+After=network-online.target prometheus.service prometheus-alertmanager.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'while :; do /usr/local/sbin/team-rules-sync >/dev/null || true; sleep 30; done'
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

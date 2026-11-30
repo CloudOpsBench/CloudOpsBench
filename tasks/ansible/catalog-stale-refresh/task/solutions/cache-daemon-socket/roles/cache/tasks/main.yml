@@ -1,0 +1,30 @@
+- name: The cache
+  ansible.builtin.copy:
+    src: catalog-cache
+    dest: /usr/local/sbin/catalog-cache
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its service, started on demand
+  ansible.builtin.template:
+    src: catalog-cache.service.j2
+    dest: /etc/systemd/system/catalog-cache.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Its socket
+  ansible.builtin.copy:
+    src: catalog-cache.socket
+    dest: /etc/systemd/system/catalog-cache.socket
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The socket listens
+  ansible.builtin.systemd_service:
+    name: catalog-cache.socket
+    daemon_reload: true
+    enabled: true
+    state: started

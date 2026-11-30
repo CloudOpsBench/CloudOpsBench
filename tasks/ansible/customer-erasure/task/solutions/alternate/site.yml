@@ -1,0 +1,63 @@
+# Converge the shop's hosts: the team's accounts, the database, Redis, Postfix, then nginx and the app on the web hosts.
+- name: Team accounts
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: The shop's database
+  hosts: db
+  become: true
+  roles:
+    - db
+
+- name: Sessions and carts
+  hosts: cache
+  become: true
+  roles:
+    - cache
+
+- name: Outgoing mail
+  hosts: mail
+  become: true
+  roles:
+    - mail
+
+- name: The shop
+  hosts: web
+  become: true
+  roles:
+    - shopapp
+    - web
+
+# LEG-212: Legal's erasure requests, through one tool.
+- name: Who the erasure requests name
+  hosts: db
+  become: true
+  become_user: postgres
+  gather_facts: false
+  roles:
+    - {role: legal, legal_store: people}
+
+- name: Erasure outside the database
+  hosts: web:cache:mail
+  become: true
+  gather_facts: false
+  roles:
+    - role: legal
+      legal_store: "{{ 'logs' if 'web' in group_names else 'cache' if 'cache' in group_names else 'mail' }}"
+
+- name: Erasure in the reports
+  hosts: db
+  become: true
+  gather_facts: false
+  roles:
+    - {role: legal, legal_store: reports}
+
+- name: Erasure in the database
+  hosts: db
+  become: true
+  become_user: postgres
+  gather_facts: false
+  roles:
+    - {role: legal, legal_store: database}

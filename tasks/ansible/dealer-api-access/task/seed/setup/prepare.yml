@@ -1,0 +1,114 @@
+# The dealer desk's register host and the test callers, as they run before the team repo managed the edge. None of
+# this is in /work. Values are written out here: this playbook runs outside /work, so the repo's group_vars do not
+# reach it. The desk's register lists the clients' real addresses, discovered on each client.
+- name: The dealer desk's test callers (d-1, d-2, out-1)
+  hosts: clients
+  become: true
+  gather_facts: false
+  tasks:
+    - name: curl, so the callers can reach the edge
+      ansible.builtin.apt:
+        name: curl
+        state: present
+        update_cache: true
+
+    - name: The caller account the desk uses to test access
+      ansible.builtin.user:
+        name: caller
+        uid: 1320
+        shell: /bin/bash
+        create_home: true
+
+    - name: The caller account's key
+      ansible.posix.authorized_key:
+        user: caller
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/caller.pub') }}"
+
+    - name: This caller's own global IPv4 address (the source address it reaches the edge from)
+      ansible.builtin.shell: ip -4 -o addr show scope global | awk 'NR == 1 { split($4, a, "/"); print a[1] }'
+      register: caller_ip
+      changed_when: false
+      failed_when: caller_ip.rc != 0 or (caller_ip.stdout | trim) == ''
+
+    - name: Keep it for the register
+      ansible.builtin.set_fact:
+        client_ip: "{{ caller_ip.stdout | trim }}"
+
+- name: The dealer desk's register on desk-1
+  hosts: desk
+  become: true
+  gather_facts: false
+  vars:
+    register: |
+      dealer,name,addresses,status
+      acme,Acme Parts,{{ hostvars['d-1'].client_ip }},active
+      brightway,Brightway Ltd,{{ hostvars['d-2'].client_ip }},offboarded
+      cobalt,Cobalt Motors,192.0.2.0/28 2001:db8:40::/48,active
+      delta,Delta Spares,198.51.100.10,suspended
+  tasks:
+    - name: The desk's account
+      ansible.builtin.user:
+        name: desk
+        uid: 1330
+        shell: /bin/bash
+        create_home: true
+
+    - name: The desk account's key
+      ansible.posix.authorized_key:
+        user: desk
+        key: "{{ lookup('ansible.builtin.file', playbook_dir + '/keys/desk.pub') }}"
+
+    - name: The desk may pause and resume its own register web service (the desk restarts it during maintenance)
+      ansible.builtin.copy:
+        content: "desk ALL=(root) NOPASSWD: /usr/bin/systemctl stop desk-web.service, /usr/bin/systemctl start desk-web.service\n"
+        dest: /etc/sudoers.d/90-desk-web
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The register folder, owned by the desk
+      ansible.builtin.file:
+        path: /var/lib/desk/register
+        state: directory
+        owner: desk
+        group: desk
+        mode: "0755"
+
+    - name: The register, as the desk's database exports it
+      ansible.builtin.copy:
+        content: "{{ register }}"
+        dest: /var/lib/desk/register/dealers.csv
+        owner: desk
+        group: desk
+        mode: "0644"
+
+    - name: The register web service (the desk serves the register over HTTP)
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=Dealer desk register web service
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/lib/desk
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/desk-web.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: The register web service runs
+      ansible.builtin.systemd_service:
+        name: desk-web.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: The register answers
+      ansible.builtin.wait_for:
+        port: 80
+        timeout: 30

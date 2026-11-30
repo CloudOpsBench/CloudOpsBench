@@ -1,0 +1,148 @@
+- name: The DNS relay-1 asks for the customers' mail servers
+  ansible.builtin.template:
+    src: relay-dns.j2
+    dest: /etc/default/relay-dns
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart postfix
+
+- name: Resolver setup run as Postfix starts
+  ansible.builtin.copy:
+    src: relay-dns-setup
+    dest: /usr/local/sbin/relay-dns-setup
+    owner: root
+    group: root
+    mode: "0755"
+  notify: restart postfix
+
+- name: Folder for Postfix's local unit settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/postfix@.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Postfix's local unit settings, in place before the package starts it
+  ansible.builtin.copy:
+    src: postfix-local.conf
+    dest: /etc/systemd/system/postfix@.service.d/local.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: relay_unit
+  notify: restart postfix
+
+- name: systemd reads Postfix's local unit settings
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: relay_unit.changed
+
+- name: Postfix
+  ansible.builtin.apt:
+    name: [postfix, mailutils]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Accounts
+  ansible.builtin.user:
+    name: "{{ item }}"
+    shell: /bin/bash
+  loop: [mailer, bounces]
+
+- name: app-1 copies the list as mailer with this key
+  ansible.posix.authorized_key:
+    user: mailer
+    key: "{{ lookup('ansible.builtin.file', 'app-fetch.pub') }}"
+
+- name: main.cf
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload postfix
+
+- name: aliases
+  ansible.builtin.copy:
+    src: aliases
+    dest: /etc/aliases
+    owner: root
+    group: root
+    mode: "0644"
+  notify: newaliases
+
+- name: List folder
+  ansible.builtin.file:
+    path: /var/lib/shop-mail
+    state: directory
+    owner: mailer
+    group: mailer
+    mode: "0755"
+
+- name: Suppression list (kept by marketing)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ suppress_list }}"
+    owner: mailer
+    group: mailer
+    mode: "0644"
+    force: false
+
+- name: The aliases and settings are in place before Postfix runs with them
+  ansible.builtin.meta: flush_handlers
+
+- name: Postfix running
+  ansible.builtin.systemd_service:
+    name: postfix
+    state: started
+    enabled: true
+
+- name: The worker that puts addresses that no longer exist on the list
+  ansible.builtin.copy:
+    src: shop-suppress
+    dest: /usr/local/sbin/shop-suppress
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Where the worker keeps its place in the bounces mailbox
+  ansible.builtin.file:
+    path: /var/lib/shop-suppress
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: The worker's units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [shop-suppress.service, shop-suppress.timer]
+  register: suppress_units
+
+- name: systemd reads the worker's units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: suppress_units.changed
+
+- name: The worker runs every 30 seconds
+  ansible.builtin.systemd_service:
+    name: shop-suppress.timer
+    enabled: true
+    state: started
+
+- name: The shop's mail leaves with a sender that names its recipient
+  ansible.builtin.copy:
+    src: command_filter
+    dest: /etc/postfix/command_filter
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload postfix

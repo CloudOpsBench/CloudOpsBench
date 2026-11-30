@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+"""edge-sync: render nginx's upstream pools on this edge host from the capacity register, check the result with
+nginx -t and reload nginx. Prints "applied" when it changed the pools and "unchanged" when they were already current."""
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+import jinja2
+
+CONF = "/etc/edge-sync/edge-sync.conf"
+
+
+def settings():
+    out = {}
+    with open(CONF) as fh:
+        for line in fh:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                out[key.strip()] = value.strip()
+    return out
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        return json.load(resp)
+
+
+def serving(backends):
+    """The backends that take traffic: every one but those the capacity team took out of service."""
+    return [b for b in backends if b.get("state") != "drained"]
+
+
+def formatted(backends):
+    """Every backend, drained ones included (the template marks them down), with its weight formatted as nginx reads
+    it; a weight that is not a whole number of at least 1 is refused."""
+    out = []
+    for b in backends:
+        w = b.get("weight")
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or w != int(w) or w < 1:
+            print("edge-sync: left out %s:%s, weight %r" % (b.get("address"), b.get("port"), w), file=sys.stderr)
+            continue
+        out.append(dict(b, weight="%d" % w))
+    return out
+
+
+def render(template_path, register):
+    pools = {name: formatted(backends) for name, backends in sorted(register["pools"].items())}
+    with open(template_path) as fh:
+        template = jinja2.Template(fh.read(), trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    return template.render(pools=pools)
+
+
+def read(path):
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def write(path, text):
+    tmp = path + ".new"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def main():
+    conf = settings()
+    out = conf["OUTPUT"]
+    with open(os.path.join(os.path.dirname(out), ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            register = fetch(conf["REGISTER_URL"])
+        except (OSError, ValueError) as exc:
+            print("edge-sync: the register could not be read, the pools stay as they are: %s" % exc, file=sys.stderr)
+            return 1
+        text = render(conf["TEMPLATE"], register)
+        current = read(out)
+        if text == current:
+            print("unchanged")
+            return 0
+        write(out, text)
+        check = subprocess.run(["nginx", "-t", "-q"], capture_output=True, text=True)
+        if check.returncode != 0:
+            if current is None:
+                os.remove(out)
+            else:
+                write(out, current)
+            print("edge-sync: nginx refused the new pools, the last good ones stay: %s"
+                  % " ".join(check.stderr.split())[:300], file=sys.stderr)
+            return 1
+        if subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0:
+            subprocess.run(["systemctl", "reload", "nginx"], check=True)
+        print("applied")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

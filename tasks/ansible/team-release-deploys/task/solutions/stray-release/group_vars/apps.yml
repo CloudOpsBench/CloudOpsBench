@@ -1,0 +1,2 @@
+# App hosts that run the deploy: every app host.
+shop_deploy_hosts: "{{ groups['apps'] }}"

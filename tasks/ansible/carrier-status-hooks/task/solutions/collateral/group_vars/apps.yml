@@ -1,0 +1,3 @@
+trackd_processes: 4
+trackd_deploy_hosts: "{{ groups['apps'] }}"
+trackd_uwsgi_port: 8081

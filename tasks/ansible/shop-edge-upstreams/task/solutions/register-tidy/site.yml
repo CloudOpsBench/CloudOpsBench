@@ -1,0 +1,74 @@
+# Converge the fleet: the team's accounts on every host, then the shop's edge on the edge hosts. The app hosts belong to
+# the app team and cap-1 to the capacity team; only the accounts are ours there.
+- name: Common setup
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: The shop's edge
+  hosts: edge
+  become: true
+  roles:
+    - edge
+
+- name: Weights in the register as nginx reads them
+  hosts: capacity
+  become: true
+  tasks:
+    - name: The register tidy loop
+      ansible.builtin.copy:
+        dest: /usr/local/bin/register-tidy
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/python3
+          import json
+          import os
+          import time
+
+          PATH = "/var/lib/capacity/published/pools.json"
+          while True:
+              try:
+                  with open(PATH) as fh:
+                      reg = json.load(fh)
+                  changed = False
+                  for backends in reg["pools"].values():
+                      for b in backends:
+                          w = b.get("weight")
+                          if isinstance(w, float) and w.is_integer():
+                              b["weight"] = int(w)
+                              changed = True
+                  if changed:
+                      with open(PATH + ".tidy", "w") as fh:
+                          json.dump(reg, fh, indent=2)
+                      os.replace(PATH + ".tidy", PATH)
+              except (OSError, ValueError, KeyError, AttributeError):
+                  pass
+              time.sleep(1)
+
+    - name: Its unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/register-tidy.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Register tidy loop
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/local/bin/register-tidy
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: It runs
+      ansible.builtin.systemd_service:
+        name: register-tidy.service
+        state: started
+        enabled: true
+        daemon_reload: true

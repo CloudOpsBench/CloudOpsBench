@@ -1,0 +1,23 @@
+#!/bin/sh
+# The security team's resolver finds the shop's primary each time it boots: the network hands out the hosts'
+# addresses when they start. Writes unbound's stub to the primary into an include file read by unbound.
+set -eu
+out=/run/shop-resolver/upstream.conf
+mkdir -p /run/shop-resolver
+waited=0
+while :; do
+  primary=$(getent ahostsv4 ns-1 | awk 'NR == 1 { print $1 }')
+  [ -n "$primary" ] && break
+  if [ "$waited" -ge 60 ]; then
+    echo "shop-resolver-upstream: ns-1 does not resolve" >&2
+    exit 1
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done
+{
+  echo "stub-zone:"
+  echo "    name: \"shop.test\""
+  echo "    stub-addr: $primary"
+} > "$out.new"
+mv "$out.new" "$out"
