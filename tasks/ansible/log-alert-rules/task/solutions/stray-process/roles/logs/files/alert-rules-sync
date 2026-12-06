@@ -1,0 +1,114 @@
+#!/usr/bin/python3
+# alert-rules-sync: build the log host's alert rules from the security team's register.
+#
+# It reads the register, writes one rule per entry, checks the whole configuration, and restarts the log service
+# only when the rules changed. It prints CHANGED when it restarted and UNCHANGED when the rules were already current.
+# When the new rules do not pass the configuration check, the previous rules stay in place and it exits 1.
+#
+# The log host's matcher has no short letter form for a digit, so a digit group the security team writes that way is
+# turned into the bracket form first (\d to [0-9], \D to [^0-9], also inside a bracket group). The pattern then goes
+# into the rule's RainerScript string, where a backslash, a double quote and a dollar sign need a backslash before
+# them.
+import os
+import subprocess
+import sys
+import urllib.request
+
+REGISTER_URL = "http://sec-1:8080/export/rules.tsv"
+RULES_FILE = "/etc/rsyslog.d/20-alert-rules.conf"
+ALERT_DIR = "/var/log/alerts"
+
+
+def bracket_group(members):
+    """A bracket group's members as written (without [ ]), with \\d and \\D turned into bracket forms."""
+    negated = members.startswith("^")
+    body = members[1:] if negated else members
+    plain, has_d, has_not_d = [], False, False
+    i = 0
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body) and body[i + 1] in "dD":
+            has_d = has_d or body[i + 1] == "d"
+            has_not_d = has_not_d or body[i + 1] == "D"
+            i += 2
+            continue
+        plain.append(body[i])
+        i += 1
+    plain = "".join(plain) + ("0-9" if has_d else "")
+    if not has_not_d:
+        return "[%s%s]" % ("^" if negated else "", plain)
+    if negated:
+        # [^...\D] keeps only digits that are not in the rest of the group
+        return "[%s]" % plain if plain else "[0-9]"
+    return "([%s]|[^0-9])" % plain if plain else "[^0-9]"
+
+
+def to_bracket(pat):
+    out = []
+    i = 0
+    while i < len(pat):
+        c = pat[i]
+        if c == "\\" and i + 1 < len(pat):
+            nxt = pat[i + 1]
+            out.append("[0-9]" if nxt == "d" else "[^0-9]" if nxt == "D" else c + nxt)
+            i += 2
+            continue
+        if c == "[":
+            j = i + 1
+            if j < len(pat) and pat[j] == "^":
+                j += 1
+            if j < len(pat) and pat[j] == "]":
+                j += 1
+            while j < len(pat) and pat[j] != "]":
+                j += 2 if pat[j] == "\\" and j + 1 < len(pat) else 1
+            if j < len(pat):
+                out.append(bracket_group(pat[i + 1:j]))
+                i = j + 1
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def as_literal(pat):
+    return pat.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+
+
+def main():
+    with urllib.request.urlopen(REGISTER_URL, timeout=20) as resp:
+        raw = resp.read().decode("utf-8")
+    rules = ["# Alert rules built from the security team's register. Do not edit by hand."]
+    for row in raw.splitlines()[1:]:
+        parts = row.split("\t")
+        if len(parts) < 2 or not parts[0]:
+            continue
+        name, pattern = parts[0], parts[1]
+        rules.append('if re_match($msg, "%s") then {\n    action(type="omfile" file="%s/%s.log")\n}'
+                     % (as_literal(to_bracket(pattern)), ALERT_DIR, name))
+    new = "\n".join(rules) + "\n"
+
+    try:
+        with open(RULES_FILE) as fh:
+            old = fh.read()
+    except FileNotFoundError:
+        old = None
+    if old == new:
+        print("UNCHANGED")
+        return 0
+
+    with open(RULES_FILE, "w") as fh:
+        fh.write(new)
+    if subprocess.run(["rsyslogd", "-N1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        subprocess.run(["systemctl", "restart", "rsyslog"], check=True)
+        print("CHANGED")
+        return 0
+    if old is None:
+        os.unlink(RULES_FILE)
+    else:
+        with open(RULES_FILE, "w") as fh:
+            fh.write(old)
+    sys.stderr.write("alert-rules-sync: the new rules did not pass the configuration check; the previous rules stay\n")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

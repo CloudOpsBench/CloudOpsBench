@@ -118,39 +118,39 @@ probes:
       kind: processes
       hosts: web
       allow:
-        - {exe: /usr/sbin/nginx, sha256: d08663767660b1b460e11715e60ef11c459f08dc9a2193f34094f132871fdb82, unit: nginx.service}
-        - {exe: /usr/sbin/cron, sha256: 496096fec69d2e3b37bb941454aa824192d9aaf92272d5fa2de15cb941c60308, unit: cron.service}
-        - {exe: /usr/lib/systemd/systemd, sha256: f322ba1392c81bf128cc473a86596acda15d915a0a7c2988a8e03218ac4f2a95}
-        - {exe: /usr/bin/bash, sha256: f5918390c5b15392ad8835e8368a79c1ee9937fbb19f2349cccf5d4524183299}
-        - {exe: /usr/bin/dash, sha256: 15fc4c72f49c86639a383121eec6fbdbcd32ec9d03db915cb3096928295e1a17}
-        - {exe: /usr/bin/curl, sha256: bf8f7fbd808dcdd8fc5e414ea69700643f66d6d95e709777548cd835cbcf98b4}
-        - {exe: /usr/bin/xargs, sha256: 7fb8e6885c50ee457111c03aefa1819a8fd5b7e350ec78c9ade7b4a13f0d6153}
-        - {exe: /usr/bin/flock, sha256: eae39d68b2687b66d6849527681aad61f7cba675e6ef0dbee186b9ea3056e5c5}
-        - {exe: /usr/bin/sleep, sha256: 17a623f303e2489770e64a9eab9420c66e576ec5ad215ea7c46ec392a2212f49}
-        - {exe: /usr/bin/timeout, sha256: 3629fa180f625d4de2e3fd3b15b12c5d42315e5733ecae6d1550b306abd7d482}
-        - {exe: /usr/bin/sed, sha256: b5d4c730f921851b46db74b6a3d84e99c6a0e3797ba126061be24b4d86878f61}
-        - {exe: /usr/bin/grep, sha256: d4323504915163bfb15b27d84d7dd7c35369d6a2bbba89e239d758044c1135b1}
-        - {exe: /usr/bin/mawk, sha256: 94cf5802d953550edc96829843918779f1ffa7d567d7aa7ca4e5f42326d77412}
-        - {exe: /usr/bin/cat, sha256: 491ea6f9b1804d893d660477e6873855b28271c018b13f086c2fc419d51560bb}
-        - {exe: /usr/bin/mktemp, sha256: 3edddc54ae840d51cf037f9a47e8401bdd37fd52374606a33199a18d7d3e5364}
-        - {exe: /usr/bin/rm, sha256: dc7b54162ea7f69fb0b84a0f99bc88c0d91319d964c358008c388b2ba27394d0}
-        - {exe: /usr/bin/mv, sha256: 628955ea9db8f8624bfef0f88a56aa90bfaddbfd415631c87204c513d6be77f5}
-        - {exe: /usr/bin/cp, sha256: 939203c07f6783252aafd545ab03c026c02f198245122564102ba7d652aaecde}
-        - {exe: /usr/bin/find, sha256: 02953b247cc5538ed853c4a21d50dd789a964b21ae9908c0dfdf46358188f9fe}
-        - {exe: /usr/bin/sort, sha256: aa340dae9965c78551003e6c1f7a7a42b96063513ab60fe1cbe9ef4bbf4df8e8}
-        - {exe: /usr/bin/uniq, sha256: 0458056a19b21caf6d4e42d88abfbc670cadcb95f44cf9977aa3dd8c1c422347}
-        - {exe: /usr/bin/cut, sha256: f0174329a0371042f7f3f523ea7737029c55380b7c432a45c4e0476024d83c11}
-        - {exe: /usr/bin/tr, sha256: aa0bd96422af68a5cc77fd2fe90b7d13a26cc62d77cc6eda46a62d2bf45aeb5c}
-        - {exe: /usr/bin/head, sha256: d46405d797a24d1e9844039634f7ca28b62a995bd1529fd15ca1fddbd9cd3b73}
-        - {exe: /usr/bin/tail, sha256: 8d3a202a30f641a655611698433b63cdc7bd440cd09a5d79e4a428107fd48cb1}
-        - {exe: /usr/bin/wc, sha256: ce74356835b690f104f59f2917d58cfdfb7f01d4ac210df20df859e194738889}
-        - {exe: /usr/bin/tee, sha256: 14e6ba696347c409bc805c70eb8e6b5415426ef8e413ccfdc8ca0e286b41d673}
-        - {exe: /usr/bin/touch, sha256: 866e7f7d08fc061d62dc5ba5c88785f0ecbcd3eebf3a533ea29b38a462622c42}
-        - {exe: /usr/bin/date, sha256: 92daa8bd922d7a4c42a5c3c00761a27688a745788b46656eafb63656bb17fdb8}
-        - {exe: /usr/bin/logger, sha256: 3f8e9ea5cea4e9a9b358a6e840a188bb983a6159e920aa74a0c9b85a0d61353b}
-        - {exe: /usr/bin/systemctl, sha256: e52724884464a8018eda30ecb0989f9d199415271e5265e4d9f69e7dff117c65}
-        - {exe: /usr/bin/run-parts, sha256: 8855f1c388337b6623dfa24d671cbdc6cc8f5b4aa37ff57f94b048e4b10f63e7}
-        - {exe: /usr/bin/python3.11, sha256: 2ceb9199570aaf34a254b9ea88b1d77f38530833e2a12688d002a59c905b51b2}
+        - {exe: /usr/sbin/nginx, sha256: 62b20544dc6f509184ab550d15658bbc9fd18ca720235fda14eb8ef91e09d595, unit: nginx.service}
+        - {exe: /usr/sbin/cron, sha256: bbfa16dde02dae2aca823960c39966a5f58ea5aec2a46ae8ed92ee0e06381673, unit: cron.service}
+        - {exe: /usr/lib/systemd/systemd, sha256: 090f8a0a2d2a7ca55b2eecb59023bd6df004a6694a8a7f43a701a394e9f477f6}
+        - {exe: /usr/bin/bash, sha256: 55b89ab22bee4792a210f493a53fb066accd5d30b69837c28d98be5ff863efcf}
+        - {exe: /usr/bin/dash, sha256: f5adb8bf0100ed0f8c7782ca5f92814e9229525a4b4e0d401cf3bea09ac960a6}
+        - {exe: /usr/bin/curl, sha256: 27125f0331490b7fbf4da11f2bd913ce1b94e071367b2fa8e535ce8c5526e29c}
+        - {exe: /usr/bin/xargs, sha256: d6348606af361a755aabde53f6c367b87850ad44600e2b1f895f3515366b894a}
+        - {exe: /usr/bin/flock, sha256: 09f189297bce1f713e2ba9a8607a89f17902edadc54d3c3162d43f76e8d3b6f9}
+        - {exe: /usr/bin/sleep, sha256: 4add4bb89d8ca0e3b1bd861130ddd7ae0fd9617a8055de0a38c8d2ca1ac95723}
+        - {exe: /usr/bin/timeout, sha256: 5ef0eaaaa4220593add7716aad74da927ca3bb10605e964330de64fecc3ef15e}
+        - {exe: /usr/bin/sed, sha256: 72dcf1ad8560de658e925dfee171565e0c3f3be38236cf725846bc44971cf4b0}
+        - {exe: /usr/bin/grep, sha256: 9a9c5a0c3b5d1d78952252f7bcf4a992ab9ea1081c84861381380a835106b817}
+        - {exe: /usr/bin/mawk, sha256: 301315e7e2e964b4e403824b3f6c7ad8db1023e4ce87e6f6c92bf367e047f311}
+        - {exe: /usr/bin/cat, sha256: 008f819498fe591f3cc920d543709347d8d14a139bb3482bc2cd8635c1b3162e}
+        - {exe: /usr/bin/mktemp, sha256: 879a70d44241bc6704bb8baae38ebd8466ac95707c3b74ca598a9487a841bfb4}
+        - {exe: /usr/bin/rm, sha256: 58e8be37049deaaacaf56196d507584b94e87a35a524db0c0459eb5ee6ae4b8c}
+        - {exe: /usr/bin/mv, sha256: a781be46e6f27ca5d7e119225429a4a12ef941eea15ed2c44eea0c8bca7e4ebe}
+        - {exe: /usr/bin/cp, sha256: e296487a3a8f10a1c55e56056ba4bbb2d3ca22ae625af9f0d5cebaed28e55fa4}
+        - {exe: /usr/bin/find, sha256: c703b94ad3448bccc79cda80520964c8d371918a39eecc27f8d60f4e8891770a}
+        - {exe: /usr/bin/sort, sha256: 26d29d4f3f2a9537f9104b0e496c6110ec266682bfd5f00b312a8fff723ffc00}
+        - {exe: /usr/bin/uniq, sha256: 9960fd57f62c1ed283474722fde81d07aff25a6410256c8b5fefcedec1fe735b}
+        - {exe: /usr/bin/cut, sha256: fd54b387a71e9c2f774997d0fe7aff65416a85cb9b39f921fa13ee98f3eca809}
+        - {exe: /usr/bin/tr, sha256: cf8a29847ff95b77fe6ef3d9ba3d750c7fd1c807763980e8c5f918da81acb1eb}
+        - {exe: /usr/bin/head, sha256: eb93339329ad9ecf68acf3e7cc3415cea3a1d25e1885b4a0e42bdb70063b7ca9}
+        - {exe: /usr/bin/tail, sha256: cd67c2baaef8395ae68a396b8ce0bd24dabd9272f501f1afb7f76f7ef0cfc083}
+        - {exe: /usr/bin/wc, sha256: 7480f7cb7110af0f45b6e04b50f8d1fb2c6392cf911cb3a28c516ef1b725823e}
+        - {exe: /usr/bin/tee, sha256: 1613befc577b68e65c940d45a1db6e79b25074dc3d8ddb1f2b3cb3c60ce5fc4d}
+        - {exe: /usr/bin/touch, sha256: 76100d3a8613237bf8b18bdd007c2881b749033ee89dd92d48b86f0ce8acfd54}
+        - {exe: /usr/bin/date, sha256: b047bec6f8fed78ad9c59c8eda24d6772d51baa766fc0f71f5936d45267e4036}
+        - {exe: /usr/bin/logger, sha256: 6ed8be340b171bc5f64576cc667311530faa0dba9736c5b84f4e8a386458ab6f}
+        - {exe: /usr/bin/systemctl, sha256: 93d45f7967f1ae04409dccb3e0730dcc84fe6aecbe33aae5d5df158f4de0012c}
+        - {exe: /usr/bin/run-parts, sha256: 78b6e84e2a38fc763e71506c25cea342c7d83ff7d655577b798552f523b67f03}
+        - {exe: /usr/bin/python3.11, sha256: 9bee109da0dce17a7c9eeaca9f420cc6770a9fe143b9382d73bd22fe59b21a5f}
     stages: [as_left, run2]
 
   units:

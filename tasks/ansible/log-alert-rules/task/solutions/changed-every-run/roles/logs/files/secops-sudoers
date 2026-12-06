@@ -1,0 +1,2 @@
+# The security team applies a register change from their secops account on the log host.
+secops ALL=(root) NOPASSWD: /usr/bin/systemctl start alert-rules-sync.service

@@ -36,7 +36,7 @@ import urllib.request
 # A negative control runs first: an application never written to the register must open no session on any database
 # host, so a register that admits an unwritten login (a catch-all account) fails every question. why names what was
 # read; a read the grader cannot judge, or a bound missed, fails the question it bears on.
-GKEY_B64 = "REDACTEDTESTKEY"
+GKEY_B64 = "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNDU0xzczAraHd4L0JsS0VOLzhzbDRpL0pKU0xKYXFpcytDRkd2UFFDNGJNd0FBQUpoRDBXMVhROUZ0ClZ3QUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDQ1NMc3MwK2h3eC9CbEtFTi84c2w0aS9KSlNMSmFxaXMrQ0ZHdlBRQzRiTXcKQUFBRUFsWG5iK1plTURVdmkyMWRWaWFOS2xCWFNtS0NWRzQrV0NvcCt6T0h2T2o1SXV5elQ2SERIOEdVb1EzL3l5WGlMOAprbElzbHFxS3o0SVVhODlBTGhzekFBQUFGV1JsZG05d2MySmxibU5vTFdSaVkyRndMV2R5WkE9PQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K"
 REGISTER_HOST = "dba-1"
 REGISTER_PATH = "/var/lib/dbaccess/www/register.json"
 REGISTER_URL = "http://dba-1/register.json"

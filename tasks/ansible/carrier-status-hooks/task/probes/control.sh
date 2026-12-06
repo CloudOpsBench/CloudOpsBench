@@ -45,7 +45,7 @@ CHUNK_GAP_S = 1.0
 INBOX = "/var/lib/trackd/inbox.jsonl"
 # A team login the playbook installs on every app host (roles/common), the replay's new one included; the grader
 # reads the inboxes as alice. Its public half is roles/common/files/keys/alice.pub.
-ALICE_KEY_B64 = "REDACTEDTESTKEY"
+ALICE_KEY_B64 = "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNDWkpnSHJpS0RMR1BmNmtlQmF1cjZQS0piTEpscWRjZy95UkpNTTJhTDY5d0FBQUpBcnhzanJLOGJJCjZ3QUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDQ1pKZ0hyaUtETEdQZjZrZUJhdXI2UEtKYkxKbHFkY2cveVJKTU0yYUw2OXcKQUFBRUJ0YmJDVWVJbVk1S09SYVIzZjdXTlNjVnI4czJIcDJuSWJxM0VIS2FzTzNaa21BZXVJb01zWTkvcVI0RnE2dm84bwpsc3NtV3AxeUQvSkVrd3pab3ZyM0FBQUFER0ZzYVdObFFHeGhjSFJ2Y0FFPQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K"
 # The carriers' current shared secrets, as the carriers sign with. northwind's matches the team's settings; kestrel
 # rotated to the -NEW value and its events are refused until the team's settings carry it.
 GOOD_CARRIER = "northwind"

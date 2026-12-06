@@ -73,11 +73,20 @@ limit and the highest reasoning effort, and should be run that way.
 - The tasks have not yet been validated on the benchmark's x86_64 runner. Each task's
   cases must be run there first: the reference fix and the other valid fixes must score 1,
   and every wrong fix must score 0.
+- The tasks were first published with every private key replaced by a placeholder, which left
+  22 of them unable to run. `scripts/rekey_ansible_tasks.py` gave each blanked key a new key
+  pair and put its public half wherever the old one stood, the team repository in
+  `seed/work.bundle` included. The keys only open the throwaway hosts of a trial.
+- `catalog-stale-refresh` pins the SHA-256 of the binaries its checks run. Those were arm64
+  hashes. They are now the x86_64 ones of the package versions below, so this task runs only
+  on x86_64 with those packages.
+- Build the package mirror and the host image from Debian as of 2026-11-07
+  (`snapshot.debian.org`, timestamp `20261107T000000Z`), the state the tasks were selected
+  on. Later Debian 12 updates change behaviour some tasks depend on: rsync 3.5.0 replaced
+  3.2.7 in mid-November, and `catalogue-data-move` does not even seed on it.
 - One file differs from the selected version: `shop-tomcat-recovery/task/scenario.yaml` named
   the arm64 Java path in a process check. It now matches the Java 17 path of any architecture
   (`java-17-openjdk-*`), which reads the same on arm64.
-- The hosts take their packages from a mirror built from Debian 12's point releases at build
-  time. Several tasks depend on exact package versions, so results are comparable only on
-  the same mirror image. Record its digest with every result.
+- Results are comparable only on the same mirror image. Record its digest with every result.
 - As with the AWS track, the tasks are public and the runtime that executes official trials
   is operated privately. Static checks (`python3 scripts/validate.py`) do not run a task.

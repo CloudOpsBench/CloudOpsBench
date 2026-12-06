@@ -34,7 +34,7 @@ import urllib.request
 # A failed login, a failed read or an unreadable answer fails the check; it never passes.
 RULE = 'computed'
 KEYBLOBS = {
-    'capacity': 'REDACTEDTESTKEY',
+    'capacity': 'LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNEdmVJTldnRFF4eWQ3Q2VVYnBMdHhiVG5acEU0WmpoSFM1cUpMNVB5elVXUUFBQUpnNTVPRW9PZVRoCktBQUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDRHZlSU5XZ0RReHlkN0NlVWJwTHR4YlRuWnBFNFpqaEhTNXFKTDVQeXpVV1EKQUFBRUJxc28rVktSTlZEeXJRTmlTdW11bllVazB2NzU4Z0FYWGcrODc0c2Z3N2J1OTRnMWFBTkRISjNzSjVSdWt1M0Z0TwpkbWtUaG1PRWRMbW9rdmsvTE5SWkFBQUFGV05oY0dGamFYUjVRSE5vYjNBdVpYaGhiWEJzWlE9PQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K',
 }
 BASELINE = '{\n  "pools": {\n    "catalog": [\n      {"address": "app-1", "port": 8101, "weight": 5, "state": "active"},\n      {"address": "app-2", "port": 8101, "weight": 3, "state": "active"},\n      {"address": "app-3", "port": 8101, "weight": 1, "state": "active"},\n      {"address": "app-4", "port": 8101, "weight": 1, "state": "drain"}\n    ],\n    "checkout": [\n      {"address": "app-1", "port": 8201, "weight": 2, "state": "active"},\n      {"address": "app-2", "port": 8201, "weight": 2, "state": "active"},\n      {"address": "app-3", "port": 8201, "weight": 1, "state": "active"}\n    ],\n    "media": [\n      {"address": "app-3", "port": 8301, "weight": 3, "state": "active"},\n      {"address": "app-4", "port": 8301, "weight": 2, "state": "active"}\n    ]\n  }\n}\n'
 

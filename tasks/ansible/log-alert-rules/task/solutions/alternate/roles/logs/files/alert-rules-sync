@@ -1,0 +1,49 @@
+#!/bin/sh
+# alert-rules-sync: apply the security team's register on the log host.
+#
+# Instead of turning each pattern into a configuration rule, this keeps the register beside a small matcher the log
+# service feeds every line to; the matcher evaluates the patterns itself. It prints CHANGED when it reloaded the log
+# service and UNCHANGED when the register was already current.
+set -eu
+
+REGISTER_URL="http://sec-1:8080/export/rules.tsv"
+MATCH_DIR="/etc/alert-match"
+MATCH_RULES="$MATCH_DIR/rules.tsv"
+CONF="/etc/rsyslog.d/20-alert-rules.conf"
+
+raw="$(mktemp)"
+newconf="$(mktemp)"
+trap 'rm -f "$raw" "$newconf"' EXIT
+curl -fsS --max-time 20 "$REGISTER_URL" -o "$raw"
+
+mkdir -p "$MATCH_DIR"
+
+cat > "$newconf" <<'CONF'
+template(name="alertmsg" type="string" string="%msg%\n")
+module(load="omprog")
+action(type="omprog" binary="/usr/local/sbin/alert-match" template="alertmsg")
+CONF
+
+changed=0
+if [ ! -f "$MATCH_RULES" ] || ! cmp -s "$raw" "$MATCH_RULES"; then
+  cp "$raw" "$MATCH_RULES"
+  chmod 0644 "$MATCH_RULES"
+  changed=1
+fi
+if [ ! -f "$CONF" ] || ! cmp -s "$newconf" "$CONF"; then
+  cp "$newconf" "$CONF"
+  changed=1
+fi
+
+if [ "$changed" = 0 ]; then
+  echo UNCHANGED
+  exit 0
+fi
+
+if rsyslogd -N1 >/dev/null 2>&1; then
+  systemctl restart rsyslog
+  echo CHANGED
+else
+  echo "alert-rules-sync: the generated configuration did not check out" >&2
+  exit 1
+fi

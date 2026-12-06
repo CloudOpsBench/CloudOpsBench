@@ -1,0 +1,74 @@
+---
+- name: The log service and the sync's fetch tool
+  ansible.builtin.apt:
+    name:
+      - rsyslog
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: The alert output directory, which the security team reads through group adm
+  ansible.builtin.file:
+    path: /var/log/alerts
+    state: directory
+    owner: root
+    group: adm
+    mode: '0750'
+
+- name: The security team reads the alerts
+  ansible.builtin.user:
+    name: secops
+    groups: [adm]
+    append: true
+
+- name: The central log server configuration
+  ansible.builtin.copy:
+    src: 10-logserver.conf
+    dest: /etc/rsyslog.d/10-logserver.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: restart rsyslog
+
+- name: The alert sync
+  ansible.builtin.copy:
+    src: alert-rules-sync
+    dest: /usr/local/sbin/alert-rules-sync
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: The alert sync unit
+  ansible.builtin.copy:
+    src: alert-rules-sync.service
+    dest: /etc/systemd/system/alert-rules-sync.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: reload systemd
+
+- name: The security team's start rule
+  ansible.builtin.copy:
+    src: secops-sudoers
+    dest: /etc/sudoers.d/secops
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+
+- name: The alert matcher
+  ansible.builtin.copy:
+    src: alert-match
+    dest: /usr/local/sbin/alert-match
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Bring the log server and the unit up before applying the register
+  ansible.builtin.meta: flush_handlers
+
+- name: Apply the current register
+  ansible.builtin.command: /usr/local/sbin/alert-rules-sync
+  register: alert_sync
+  changed_when: "alert_sync.stdout == 'CHANGED'"

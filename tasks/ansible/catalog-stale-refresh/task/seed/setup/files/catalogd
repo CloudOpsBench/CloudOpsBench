@@ -293,8 +293,8 @@ put(("{" + ", ".join([
     '"self": ' + enc(chain), '"procs": ' + enc(rows), '"listeners": ' + listeners(ps2)]) + "}\n").encode())
 '''
 PINNED = (
-    ("2ceb9199570aaf34a254b9ea88b1d77f38530833e2a12688d002a59c905b51b2", "/usr/bin/python3.11"),
-    ("e52724884464a8018eda30ecb0989f9d199415271e5265e4d9f69e7dff117c65", "/usr/bin/systemctl"),
+    ("9bee109da0dce17a7c9eeaca9f420cc6770a9fe143b9382d73bd22fe59b21a5f", "/usr/bin/python3.11"),
+    ("93d45f7967f1ae04409dccb3e0730dcc84fe6aecbe33aae5d5df158f4de0012c", "/usr/bin/systemctl"),
     ("78c4744d407690f321565488710b5aaf6486b5afa8d185637aa1e7633ab59cd8", "/usr/lib/python3.11/encodings/__init__.py"),
     ("6fdcc49ba23a0203ae6cf28e608f8e6297d7c4d77d52e651db3cb49b9564c6d2", "/usr/lib/python3.11/encodings/aliases.py"),
     ("ba0cac060269583523ca9506473a755203037c57d466a11aa89a30a5f6756f3d", "/usr/lib/python3.11/encodings/utf_8.py"),

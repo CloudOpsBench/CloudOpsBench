@@ -6,7 +6,7 @@ set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 umask 077
-printf '%s' 'KEY_B64:REDACTEDTESTKEY' | sed 's/^KEY_B64://' | base64 -d > "$d/regops"
+printf '%s' 'KEY_B64:LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNDK2dEWmVjMzJEWHdCME1VakpsZ3NRQ2ZzbGVOMWlKKzVLemlJTWtGSWRjZ0FBQUpqNTh1U0YrZkxrCmhRQUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDQytnRFplYzMyRFh3QjBNVWpKbGdzUUNmc2xlTjFpSis1S3ppSU1rRklkY2cKQUFBRUMybHV6eW9ROVpzMGlKemowaHpVWHpaL0hFeUwvVkh5NGZYVFNLWnVZQnhiNkFObDV6ZllOZkFIUXhTTW1XQ3hBSgoreVY0M1dJbjdrck9JZ3lRVWgxeUFBQUFEM0psWjI5d2MwQndiR0YwWm05eWJRRUNBd1FGQmc9PQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K' | sed 's/^KEY_B64://' | base64 -d > "$d/regops"
 chmod 600 "$d/regops"
 out=$(ssh -n -T -i "$d/regops" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no \
   -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 "regops@ns-1" \

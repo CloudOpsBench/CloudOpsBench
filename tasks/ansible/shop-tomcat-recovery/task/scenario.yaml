@@ -65,6 +65,8 @@ watch:
       - /var/log/wtmp
       - /var/log/lastlog
       - /var/log/dpkg.log
+      # Tomcat names these logs by the day (catalina.2026-12-03.log), so a start after midnight UTC adds a file.
+      - /var/log/tomcat10/*.20??-??-??.*
     meta_only:
       - /var/log
       - /var/log/**

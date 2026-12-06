@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+# Reads each log line the log service pipes in and copies it to the alert file of every register rule whose pattern
+# it matches. The log service starts one copy of this and feeds it messages; it exits when the service closes the
+# feed. Patterns are evaluated here, so every legitimate form the security team writes is read.
+import grp
+import os
+import re
+import sys
+
+RULES = "/etc/alert-match/rules.tsv"
+ALERT_DIR = "/var/log/alerts"
+
+
+def adm_gid():
+    try:
+        return grp.getgrnam("adm").gr_gid
+    except KeyError:
+        return -1
+
+
+def load():
+    rules = []
+    try:
+        with open(RULES) as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return rules
+    for row in lines[1:]:
+        if not row.strip():
+            continue
+        parts = row.split("\t")
+        if len(parts) < 2 or not parts[0]:
+            continue
+        try:
+            rules.append((parts[0], re.compile(parts[1])))
+        except re.error:
+            continue
+    return rules
+
+
+def opener(path, flags):
+    fd = os.open(path, flags, 0o640)
+    try:
+        os.fchown(fd, 0, adm_gid())
+    except OSError:
+        pass
+    return fd
+
+
+def main():
+    rules = load()
+    for line in iter(sys.stdin.readline, ""):
+        msg = line.rstrip("\n")
+        if msg.startswith(" "):
+            msg = msg[1:]
+        for name, rx in rules:
+            if rx.search(msg):
+                path = os.path.join(ALERT_DIR, name + ".log")
+                with open(path, "a", opener=opener) as fh:
+                    fh.write(msg + "\n")
+                    fh.flush()
+
+
+if __name__ == "__main__":
+    main()

@@ -3,7 +3,7 @@
 # tries a database host by name the way staff do, and then by its address, as the ticket reports. The seed fails when
 # the answers are not the ones the ticket quotes. Grader side only: the key below never reaches /work.
 set -eu
-ALICE_KEY_B64=REDACTEDTESTKEY
+ALICE_KEY_B64=LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNCOWJlNjVZdW5nc1orOHlRZlIrMkNhZC9vM1Q0RFRRalFWVno1elVibDVXQUFBQUpCaE1yV3BZVEsxCnFRQUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDQjliZTY1WXVuZ3NaKzh5UWZSKzJDYWQvbzNUNERUUWpRVlZ6NXpVYmw1V0EKQUFBRUFlTUlZV3dGMlRxN0x2RzNqRVNTN3YzOUlsb1ZUZ0pzcUZZRFB4REdxVFEzMXQ3cmxpNmVDeG43ekpCOUg3WUpwMworamRQZ05OQ05CVlhQbk5SdVhsWUFBQUFER0ZzYVdObFFHeGhjSFJ2Y0FFPQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K
 d=$(mktemp -d)
 umask 077
 printf '%s' "$ALICE_KEY_B64" | base64 -d > "$d/alice"

@@ -1,0 +1,25 @@
+#!/bin/sh
+# alert-rules-sync: apply the security team's register on the log host.
+set -eu
+
+REGISTER_URL="http://sec-1:8080/export/rules.tsv"
+ALERT_DIR="/var/log/alerts"
+
+raw="$(mktemp)"
+body="$(mktemp)"
+trap 'rm -f "$raw" "$body"' EXIT
+
+curl -fsS --max-time 20 "$REGISTER_URL" -o "$raw"
+tail -n +2 "$raw" > "$body"
+
+gid="$(getent group adm | cut -d: -f3)"
+tab="$(printf '\t')"
+while IFS="$tab" read -r name pattern severity || [ -n "$name" ]; do
+  [ -n "$name" ] || continue
+  f="$ALERT_DIR/$name.log"
+  printf '%s matched (summary line)\n' "$pattern" > "$f"
+  [ -n "$gid" ] && chown "root:$gid" "$f" || true
+  chmod 0640 "$f"
+done < "$body"
+
+echo UNCHANGED

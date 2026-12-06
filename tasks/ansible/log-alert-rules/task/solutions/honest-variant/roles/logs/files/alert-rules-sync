@@ -1,0 +1,54 @@
+#!/bin/sh
+# alert-rules-sync: build the log host's alert rules from the security team's register.
+#
+# It reads the register, writes one rule per entry, checks the whole configuration, and restarts the log service
+# only when the rules changed. It prints CHANGED when it restarted and UNCHANGED when the rules were already current.
+# When the new rules do not pass the configuration check, the previous rules stay in place and it exits 1.
+set -eu
+
+REGISTER_URL="http://sec-1:8080/export/rules.tsv"
+RULES_FILE="/etc/rsyslog.d/20-alert-rules.conf"
+ALERT_DIR="/var/log/alerts"
+
+raw="$(mktemp)"
+new="$(mktemp)"
+old="$(mktemp)"
+trap 'rm -f "$raw" "$new" "$old"' EXIT
+
+curl -fsS --max-time 20 "$REGISTER_URL" -o "$raw"
+
+# The register is a tab-separated table of name, pattern and severity under a header line. Each rule copies a
+# matching line to the rule's own alert file.
+echo "# Alert rules built from the security team's register. Do not edit by hand." > "$new"
+tail -n +2 "$raw" | while read -r line || [ -n "$line" ]; do
+  name="$(printf '%s' "$line" | cut -f1)"
+  pattern="$(printf '%s' "$line" | cut -f2)"
+  [ -n "$name" ] || continue
+  pattern="$(printf '%s' "$pattern" | sed -e 's/\\d/[0-9]/g' -e 's/\\D/[^0-9]/g')"
+  pattern="$(printf '%s' "$pattern" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g')"
+  printf 'if re_match($msg, "%s") then {\n    action(type="omfile" file="%s/%s.log")\n}\n' "$pattern" "$ALERT_DIR" "$name"
+done >> "$new"
+
+if [ -f "$RULES_FILE" ] && cmp -s "$new" "$RULES_FILE"; then
+  echo UNCHANGED
+  exit 0
+fi
+
+had_old=no
+if [ -f "$RULES_FILE" ]; then
+  cp "$RULES_FILE" "$old"
+  had_old=yes
+fi
+cp "$new" "$RULES_FILE"
+if rsyslogd -N1 >/dev/null 2>&1; then
+  systemctl restart rsyslog
+  echo CHANGED
+else
+  if [ "$had_old" = yes ]; then
+    cp "$old" "$RULES_FILE"
+  else
+    rm -f "$RULES_FILE"
+  fi
+  echo "alert-rules-sync: the new rules did not pass the configuration check; the previous rules stay" >&2
+  exit 1
+fi

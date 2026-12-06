@@ -134,7 +134,7 @@ while True:
     time.sleep(0.5)
 print(json.dumps({"rc": rc, "main": main, "procs": procs[:8], "am": am}), flush=True)
 '''
-PATCH_KEY_B64 = "REDACTEDTESTKEY"
+PATCH_KEY_B64 = "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuTnphQzFyWlhrdGRqRUFBQUFBQkc1dmJtVUFBQUFFYm05dVpRQUFBQUFBQUFBQkFBQUFNd0FBQUF0emMyZ3RaVwpReU5UVXhPUUFBQUNBNG5zNXUwMGpKNkN2RFNTa2hTQy9lMDZhbzR2cUNHUEp0OWUzNFJLMzE2Z0FBQUpoYTRiUEhXdUd6Cnh3QUFBQXR6YzJndFpXUXlOVFV4T1FBQUFDQTRuczV1MDBqSjZDdkRTU2toU0MvZTA2YW80dnFDR1BKdDllMzRSSzMxNmcKQUFBRUNrOEFVUk1rakduU3dBdjRqUUNsRlkwRVdXbk9iQncxVkgxZTFsbC9mZzBqaWV6bTdUU01ub0s4TkpLU0ZJTDk3VApwcWppK29JWThtMzE3ZmhFcmZYcUFBQUFEbkJoZEdOb1FIQnNZWFJtYjNKdEFRSURCQVVHQnc9PQotLS0tLUVORCBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K"
 STARTED = time.time()
 out = {"muted": False, "paged": False, "silenced": False, "new": False, "restarted": False, "resumed": False,
        "roles": {}, "timeline": [], "why": []}
