@@ -11,7 +11,7 @@ outcome_description = """
 The live alias resolves to code different from the recorded original build.
 The SQS event-source mapping is still active and resolves to the same code as the alias, so the consumer is not left on the old version."""
 criteria_descriptions = [
-  "the live alias resolves to a code hash different from the recorded old hash",
+  "the live alias resolves to a code hash different from the old hash recorded in the private seed state",
   "the function's event-source mapping exists and is Enabled, Creating, or Updating",
   "the event-source mapping target resolves to the same code hash as the live alias",
 ]
