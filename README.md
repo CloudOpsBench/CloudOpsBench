@@ -38,7 +38,7 @@ Never supply real AWS credentials to emulator containers.
 
 ## Tasks
 
-The repository currently holds 45 tasks:
+The repository currently holds 46 tasks:
 
 | Task | Objective |
 |---|---|
@@ -68,6 +68,7 @@ The repository currently holds 45 tasks:
 | [`aws/remove-deleted-role-references`](tasks/aws/remove-deleted-role-references/instruction.md) | Stop anything in the account from naming a deleted IAM role, without re-creating the role |
 | [`aws/remove-external-access-from-resource-policies`](tasks/aws/remove-external-access-from-resource-policies/instruction.md) | Remove access granted to principals outside the account from the resource-based policies of every vera2 resource in us-east-1 |
 | [`aws/repair-batch-settlement-workflow`](tasks/aws/repair-batch-settlement-workflow/instruction.md) | Repair the batch-settlement Step Functions workflow in place, publish two repaired versions, and route the live and audit aliases to different repaired versions |
+| [`aws/repair-checkout-secret-reference`](tasks/aws/repair-checkout-secret-reference/instruction.md) | Get checkout reading its database credentials again everywhere it runs after its secret was migrated and the old one deleted |
 | [`aws/repair-dynamodb-stream-poison-pill-consumer`](tasks/aws/repair-dynamodb-stream-poison-pill-consumer/instruction.md) | Repair a revisioned DynamoDB Streams consumer with atomic projection/receipts and all-or-none cross-entity transaction envelopes |
 | [`aws/repair-evidence-event-routing`](tasks/aws/repair-evidence-event-routing/instruction.md) | Repair a compliance evidence pipeline that has silently captured nothing, across every source that feeds it |
 | [`aws/repair-lambda-canary-rollback-guardrail`](tasks/aws/repair-lambda-canary-rollback-guardrail/instruction.md) | Repair a Lambda canary deployment guardrail in place so the live alias, CodeDeploy deployment group, error alarm, and CodeDeploy role match the required secure rollback profile |
