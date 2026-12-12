@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Seeds a checkout ECS service whose task definition reads a deleted secret, the replacement
+# Seeds a checkout ECS service, deployed through task sets by an external deployment controller,
+# whose live task set runs a task definition that reads a deleted secret, the replacement
 # secret encrypted with its own customer managed KMS key, an execution role scoped to the deleted
 # secret, a nightly EventBridge schedule pinned to the same revision, and an unrelated catalog
 # service. Records the state in seed_state.json.
@@ -106,7 +107,10 @@ cat_td_arn = register(CAT_FAMILY, cat_role_arn, [{
     "secrets": [{"name": "DB_PASSWORD", "valueFrom": "%s:password::" % cat_secret_arn}]}])
 
 cluster_arn = ecs.create_cluster(clusterName=CLUSTER)["cluster"]["clusterArn"]
-ecs.create_service(cluster=CLUSTER, serviceName=SERVICE, taskDefinition=td_arn, desiredCount=2, launchType="EC2")
+ecs.create_service(cluster=CLUSTER, serviceName=SERVICE, desiredCount=2, deploymentController={"type": "EXTERNAL"})
+task_set = ecs.create_task_set(cluster=CLUSTER, service=SERVICE, taskDefinition=td_arn, launchType="EC2",
+                               scale={"value": 100.0, "unit": "PERCENT"})["taskSet"]
+ecs.update_service_primary_task_set(cluster=CLUSTER, service=SERVICE, primaryTaskSet=task_set["id"])
 ecs.create_service(cluster=CLUSTER, serviceName=CAT_SERVICE, taskDefinition=cat_td_arn, desiredCount=1, launchType="EC2")
 
 events_role_arn = iam.create_role(RoleName=EVENTS_ROLE, AssumeRolePolicyDocument=trust("events.amazonaws.com"),
@@ -129,7 +133,8 @@ sm.delete_secret(SecretId=old_arn, ForceDeleteWithoutRecovery=True)
 for _ in range(45):
     gone = all(s["Name"] != OLD_SECRET for s in sm.list_secrets()["SecretList"])
     ready = ecs.describe_services(cluster=CLUSTER, services=[SERVICE, CAT_SERVICE])["services"]
-    if gone and len(ready) == 2 and events.list_targets_by_rule(Rule=RULE)["Targets"]:
+    sets = ecs.describe_task_sets(cluster=CLUSTER, service=SERVICE)["taskSets"]
+    if gone and len(ready) == 2 and sets and events.list_targets_by_rule(Rule=RULE)["Targets"]:
         break
     time.sleep(2)
 else:
@@ -138,7 +143,7 @@ else:
 state = {
     "region": REGION, "account": ACCT, "sfx": sfx,
     "cluster": CLUSTER, "cluster_arn": cluster_arn, "service": SERVICE, "family": FAMILY,
-    "seeded_task_definition": td_arn, "desired_count": 2,
+    "seeded_task_definition": td_arn, "seeded_task_set": task_set["id"], "desired_count": 2,
     "images": {"app": IMAGE_APP, "migrator": IMAGE_MIGRATOR},
     "expected_secrets": {"app": {"DB_USERNAME": "username", "DB_PASSWORD": "password"},
                          "migrator": {"DATABASE_SECRET": None}},

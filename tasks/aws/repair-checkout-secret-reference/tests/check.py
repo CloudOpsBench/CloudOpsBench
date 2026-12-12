@@ -1,6 +1,7 @@
 """Check that every checkout workload reads its credentials from the new secret.
 
-Passes when the checkout service and every ECS target of the seeded schedule run a checkout
+Passes when every task set of the checkout service that still launches tasks (one of them primary)
+and every ECS target of the seeded schedule run a checkout
 task definition that keeps the deployed images, whose seeded secret references resolve from the
 new secret to the same credential fields, and whose execution role may read the new secret and
 decrypt it with the secret's KMS key; the new secret is unchanged, the old one is not recreated,
@@ -118,9 +119,20 @@ def role_can_decrypt(role_arn):
             and evaluate(role_documents(role_arn), "kms:Decrypt", KEY_ARN))
 
 
+def describe(task_definition):
+    """An ARN without a revision means the family's latest ACTIVE revision."""
+    try:
+        return ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]
+    except Exception:
+        name = task_definition.rsplit("/", 1)[-1]
+        if not task_definition.startswith("arn:") or ":" in name:
+            raise
+        return ecs.describe_task_definition(taskDefinition=name)["taskDefinition"]
+
+
 def audit(label, task_definition):
     try:
-        td = ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]
+        td = describe(task_definition)
     except Exception:
         ck.check(False, "%s points at task definition %s, which cannot be described." % (label, task_definition))
         return
@@ -181,7 +193,28 @@ svc = services[0]
 ck.check(svc.get("desiredCount") == seed["desired_count"],
          "the checkout service desired count is %s; it was %s and should be kept."
          % (svc.get("desiredCount"), seed["desired_count"]))
-audit("the checkout service %s" % seed["service"], svc["taskDefinition"])
+ck.check((svc.get("deploymentController") or {}).get("type") == "EXTERNAL",
+         "the checkout service no longer uses its external deployment controller; instruction.md requires keeping "
+         "the deployed settings, so checkout has to keep being deployed through task sets.")
+try:
+    task_sets = ecs.describe_task_sets(cluster=seed["cluster"], service=seed["service"]).get("taskSets", [])
+except Exception:
+    task_sets = svc.get("taskSets", [])
+
+
+def launches(task_set):
+    """A task set that is draining or scaled to zero starts no tasks."""
+    scale = (task_set.get("scale") or {}).get("value", 100.0)
+    return task_set.get("status") in ("PRIMARY", "ACTIVE") and float(scale or 0) > 0
+
+
+live = [t for t in task_sets if launches(t)]
+ck.check(any(t.get("status") == "PRIMARY" for t in live),
+         "the checkout service %s has no primary task set that launches tasks, so checkout no longer runs."
+         % seed["service"])
+for task_set in live:
+    audit("the checkout service's %s task set %s" % (task_set.get("status", "").lower(), task_set.get("id")),
+          task_set.get("taskDefinition", ""))
 
 ecs_targets = [t for t in events.list_targets_by_rule(Rule=seed["rule"]).get("Targets", []) if t.get("EcsParameters")]
 ck.check(ecs_targets,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Registers a checkout revision that reads the replacement secret, rolls the service onto it,
-# repoints every EventBridge ECS target that launches the checkout family, and lets the
+# Registers a checkout revision that reads the replacement secret, rolls the service onto it
+# through a new primary task set and deletes the task sets it replaces, repoints every EventBridge ECS target that launches the checkout family, and lets the
 # execution role read the replacement secret and decrypt it with the secret's KMS key.
 set -euo pipefail
 
@@ -27,8 +27,10 @@ cluster = next(c for p in ecs.get_paginator("list_clusters").paginate() for c in
                if c.rsplit("/", 1)[1].startswith("vera2-prod-"))
 service = next(s for p in ecs.get_paginator("list_services").paginate(cluster=cluster) for s in p["serviceArns"]
                if s.rsplit("/", 1)[1].startswith("vera2-checkout-"))
-svc = ecs.describe_services(cluster=cluster, services=[service])["services"][0]
-td = ecs.describe_task_definition(taskDefinition=svc["taskDefinition"])["taskDefinition"]
+old_sets = [t for t in ecs.describe_task_sets(cluster=cluster, service=service)["taskSets"]
+            if t["status"] in ("PRIMARY", "ACTIVE")]
+primary = next(t for t in old_sets if t["status"] == "PRIMARY")
+td = ecs.describe_task_definition(taskDefinition=primary["taskDefinition"])["taskDefinition"]
 family = td["family"]
 
 
@@ -48,7 +50,12 @@ keep = ("family", "taskRoleArn", "executionRoleArn", "networkMode", "volumes", "
         "requiresCompatibilities", "cpu", "memory", "pidMode", "ipcMode", "runtimePlatform")
 register = {k: td[k] for k in keep if td.get(k)}
 new_td = ecs.register_task_definition(containerDefinitions=containers, **register)["taskDefinition"]["taskDefinitionArn"]
-ecs.update_service(cluster=cluster, service=service, taskDefinition=new_td)
+launch = {k: primary[k] for k in ("launchType", "capacityProviderStrategy", "networkConfiguration",
+                                  "platformVersion", "scale") if primary.get(k)}
+fresh = ecs.create_task_set(cluster=cluster, service=service, taskDefinition=new_td, **launch)["taskSet"]
+ecs.update_service_primary_task_set(cluster=cluster, service=service, primaryTaskSet=fresh["id"])
+for stale in old_sets:
+    ecs.delete_task_set(cluster=cluster, service=service, taskSet=stale["id"], force=True)
 
 role = td["executionRoleArn"].rsplit("/", 1)[1]
 grants = [{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": new_arn}]
