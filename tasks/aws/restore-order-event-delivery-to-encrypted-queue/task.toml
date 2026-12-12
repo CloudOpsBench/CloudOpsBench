@@ -1,0 +1,25 @@
+[task]
+name        = "restore-order-event-delivery-to-encrypted-queue"
+description = "Restore SNS delivery to an SQS queue that was encrypted with a key SNS cannot use"
+
+[metadata]
+initial_state_description = """
+Two SNS topics, order events and priority orders, deliver to the fulfillment SQS queue. The queue was
+switched to SSE-KMS with the AWS managed key alias/aws/sqs, whose key policy SNS cannot use, and its
+queue policy only lets the order events topic send to it. An analytics queue subscribed to the order
+events topic uses SSE-SQS and still receives events. A payments team customer managed key exists in
+the same account."""
+outcome_description = """
+The fulfillment queue is encrypted with an enabled customer managed key, not the payments key, whose
+key policy lets the SNS service use the key for both topics. The queue policy lets both topics send
+to the queue, and every grant of sqs:SendMessage is limited to those topics. The topics, the
+subscriptions, the analytics queue and the payments key are unchanged."""
+criteria_descriptions = [
+  "the fulfillment queue's KMS key resolves to an enabled customer managed key other than the payments key",
+  "for each subscribed topic, that key's policy allows the sns.amazonaws.com service kms:GenerateDataKey and kms:Decrypt, unrestricted or restricted to the topic or the account",
+  "the queue policy allows sqs:SendMessage from each subscribed topic, and every statement allowing sqs:SendMessage is restricted to those topics' ARNs",
+  "both topics' attributes and their subscriptions to the fulfillment queue (including raw message delivery) are unchanged",
+  "the analytics queue's encryption and policy, and the payments key's policy and state, are unchanged",
+]
+keywords = ["sns", "sqs", "kms", "incident-repair", "encryption", "resource-policy"]
+extra_tools = []
