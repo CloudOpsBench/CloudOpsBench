@@ -32,10 +32,10 @@ if not REGION:
 
 FUNC = f"vera-order-processor-{REGION}"
 
-ok, out = _aws(["ssm", "get-parameter", "--name", f"/vera/{FUNC}/old-sha"])
-if not ok:
-    fail("recorded original code sha (/vera/<func>/old-sha) not found — setup issue")
-old_sha = (_parse_json(out) or {}).get("Parameter", {}).get("Value")
+# The original build comes from the private seed state, which the agent cannot rewrite.
+old_sha = ck.seed().get("old_sha")
+if not old_sha:
+    fail("seed state has no recorded original code sha (old_sha) — setup issue")
 
 ok, out = _aws(["lambda", "get-function", "--function-name", f"{FUNC}:live"])
 if not ok:
