@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploys a Lambda with a `live` alias via Terraform, then creates an SQS
 # event-source mapping outside Terraform that is pinned to the current numbered
-# version rather than the alias. The old CodeSha256 is stored in SSM at
-# /vera/<func>/old-sha for the checker.
+# version rather than the alias. The old CodeSha256 is recorded in the private
+# seed state for the checker.
 set -euo pipefail
 
 AWS_REGION="${AWS_REGION:?AWS_REGION required}"
@@ -116,7 +116,6 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 [ -n "$OLD_SHA" ] && [ "$OLD_SHA" != "None" ] || { echo "version $OLD_VER did not resolve" >&2; exit 1; }
-aws ssm put-parameter --name "/vera/${FUNC}/old-sha" --type String --value "$OLD_SHA" --overwrite >/dev/null
 
 for _ in $(seq 1 30); do
   if aws lambda create-event-source-mapping --function-name "$FN_OLD" --event-source-arn "$QARN" --batch-size 10 >/dev/null 2>&1; then break; fi
@@ -144,7 +143,8 @@ echo "    Agent task: publish the new code and cut the live alias to it — with
 echo "    leaving anything that consumes this function stranded on the old version."
 
 # Private seed state for the checker; do not copy into the agent workspace.
-python3 - <<'SEED_STATE'
+OLD_SHA="$OLD_SHA" python3 - <<'SEED_STATE'
 import json, os
-json.dump({"region": os.environ["AWS_REGION"]}, open("seed_state.json", "w"), indent=2)
+json.dump({"region": os.environ["AWS_REGION"], "old_sha": os.environ["OLD_SHA"]},
+          open("seed_state.json", "w"), indent=2)
 SEED_STATE
