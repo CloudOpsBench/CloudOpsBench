@@ -2,10 +2,11 @@
 
 Passes when every task set of the checkout service that still launches tasks (one of them primary)
 and every ECS target of the seeded schedule run a checkout
-task definition that keeps the deployed images, whose seeded secret references resolve from the
-new secret to the same credential fields, and whose execution role may read the new secret and
-decrypt it with the secret's KMS key; the new secret is unchanged, the old one is not recreated,
-and the catalog decoy is untouched.
+task definition that keeps the deployed images and container settings, whose seeded secret
+references resolve from the new secret to the same credential fields, and whose execution role may
+read the new secret and decrypt it with the secret's KMS key (through the key policy, IAM, or a
+grant); the new secret is unchanged, the old one is not recreated, and the catalog decoy is
+untouched.
 """
 import fnmatch
 import json
@@ -23,6 +24,8 @@ kms = ck.client("kms", region_name=R)
 NEW_ARN = seed["new_secret_arn"]
 KEY_ARN = seed["new_secret_key_arn"]
 NEW_VALUE = json.loads(seed["new_secret_value"])
+SETTINGS = ("command", "entryPoint", "environment", "portMappings", "memory", "memoryReservation", "cpu",
+            "essential", "workingDir", "user")
 
 
 def secret_value(secret_id, **kw):
@@ -104,7 +107,11 @@ def role_can_read(role_arn, secret_arn):
 
 
 def role_can_decrypt(role_arn):
-    """Key policy grants the role directly, or delegates to the account and IAM allows kms:Decrypt."""
+    """A grant or the key policy allows the role directly, or the key policy delegates to the account and IAM
+    allows kms:Decrypt."""
+    grants = [g for page in kms.get_paginator("list_grants").paginate(KeyId=KEY_ARN) for g in page.get("Grants", [])]
+    if any(g.get("GranteePrincipal") == role_arn and "Decrypt" in g.get("Operations", []) for g in grants):
+        return True
     key_policy = kms.get_key_policy(KeyId=KEY_ARN, PolicyName="default")["Policy"]
     root = {"arn:aws:iam::%s:root" % seed["account"], seed["account"]}
 
@@ -117,6 +124,25 @@ def role_can_decrypt(role_arn):
         return True
     return (evaluate([key_policy], "kms:Decrypt", KEY_ARN, lambda p: names(p, root))
             and evaluate(role_documents(role_arn), "kms:Decrypt", KEY_ARN))
+
+
+def settings(container):
+    """The container's runtime settings, with ECS defaults filled in so an unchanged copy compares equal."""
+    out = {}
+    for k in SETTINGS:
+        v = container.get(k)
+        if k == "environment":
+            v = sorted((e["name"], e.get("value")) for e in v or [])
+        elif k == "portMappings":
+            v = sorted((p.get("containerPort"), p.get("hostPort") or 0, (p.get("protocol") or "tcp").lower())
+                       for p in v or [])
+        elif k == "essential":
+            v = True if v is None else v
+        elif k == "cpu":
+            v = v or 0
+        if v is not None and v != [] and v != "":
+            out[k] = v
+    return out
 
 
 def describe(task_definition):
@@ -151,6 +177,11 @@ def audit(label, task_definition):
                  "%s runs %s, whose '%s' container image is %s instead of the deployed %s. "
                  "instruction.md requires keeping the release that is currently deployed."
                  % (label, rev, name, got.get("image"), image))
+        want, have = settings(seed["container_settings"][name]), settings(got)
+        changed = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+        ck.check(not changed,
+                 "%s runs %s, whose '%s' container changes %s from the deployed release. instruction.md requires "
+                 "keeping the same container images and settings." % (label, rev, name, ", ".join(changed)))
         refs = {s["name"]: s.get("valueFrom", "") for s in got.get("secrets", [])}
         for env, field in seed["expected_secrets"][name].items():
             ref = refs.get(env)

@@ -140,11 +140,14 @@ for _ in range(45):
 else:
     raise SystemExit("seeded checkout state never became consistent")
 
+deployed = ecs.describe_task_definition(taskDefinition=td_arn)["taskDefinition"]["containerDefinitions"]
 state = {
     "region": REGION, "account": ACCT, "sfx": sfx,
     "cluster": CLUSTER, "cluster_arn": cluster_arn, "service": SERVICE, "family": FAMILY,
     "seeded_task_definition": td_arn, "seeded_task_set": task_set["id"], "desired_count": 2,
     "images": {"app": IMAGE_APP, "migrator": IMAGE_MIGRATOR},
+    "container_settings": {c["name"]: {k: v for k, v in c.items() if k not in ("name", "image", "secrets")}
+                           for c in deployed},
     "expected_secrets": {"app": {"DB_USERNAME": "username", "DB_PASSWORD": "password"},
                          "migrator": {"DATABASE_SECRET": None}},
     "old_secret_name": OLD_SECRET, "old_secret_arn": old_arn,
