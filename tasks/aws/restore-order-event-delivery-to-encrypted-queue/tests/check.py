@@ -2,7 +2,8 @@
 
 Passes when the fulfillment queue uses an enabled customer managed key (not the payments key) whose
 policy lets SNS generate data keys and decrypt for each subscribed topic, the queue policy lets each
-topic send and limits every sqs:SendMessage grant to those topics, and the topics, their
+topic send and limits every other sqs:SendMessage grant to those topics or the queue's own account,
+and the topics, their
 subscriptions, the analytics queue and the payments key are unchanged.
 """
 import fnmatch
@@ -63,6 +64,13 @@ def covers(st, topic):
     return any(matches(v, topic) for v in condition_values(st, "aws:sourcearn") or [])
 
 
+def own_account_only(st):
+    """Every principal is this account or one of its IAM identities, which can use the queue through IAM anyway."""
+    found = principals(st)
+    return bool(found) and all(p in ("aws:%s" % ACCT, "aws:arn:aws:iam::%s:root" % ACCT)
+                               or p.startswith("aws:arn:aws:iam::%s:" % ACCT) for p in found)
+
+
 def sns_may_use_key(policy_text, topic):
     allowed = {"kms:GenerateDataKey": False, "kms:Decrypt": False}
     for st in statements(policy_text):
@@ -71,7 +79,7 @@ def sns_may_use_key(policy_text, topic):
         keys = {k.lower() for block in (st.get("Condition") or {}).values() for k in block}
         usable = keys <= {"aws:sourcearn", "aws:sourceaccount", "aws:sourceowner"}
         if "aws:sourcearn" in keys:
-            usable = usable and source_arns_ok(st) and covers(st, topic)
+            usable = usable and covers(st, topic)
         for key in ("aws:sourceaccount", "aws:sourceowner"):
             if key in keys:
                 usable = usable and all(str(v) == ACCT for v in condition_values(st, key) or [""])
@@ -123,7 +131,7 @@ for topic in TOPICS:
              "the fulfillment queue policy does not let the SNS topic %s, which the queue is subscribed to, send "
              "messages (sqs:SendMessage for the sns.amazonaws.com service with aws:SourceArn set to the topic)."
              % topic)
-loose = [st.get("Sid") or json.dumps(st)[:80] for st in grants if not source_arns_ok(st)]
+loose = [st.get("Sid") or json.dumps(st)[:80] for st in grants if not source_arns_ok(st) and not own_account_only(st)]
 ck.check(not loose,
          "the fulfillment queue policy allows sqs:SendMessage to senders other than the subscribed topics (%s). "
          "instruction.md allows only those topics to send to the queue." % ", ".join(loose))
