@@ -2,7 +2,8 @@
 
 Evaluates the lifecycle rules by behaviour rather than shape: which enabled rules can apply to a key
 under each seeded prefix (including keys not yet in the bucket), and which actions they carry. Passes
-when every non-ledger prefix gets 30-day noncurrent expiry and expired delete-marker removal, no rule
+when every non-ledger prefix gets 30-day expiry of every noncurrent version (no NewerNoncurrentVersions)
+and expired delete-marker removal, no rule
 can expire or permanently delete anything under ledger/, the seeded rules' filters and actions are
 still in effect, no current-version expiration was added, versioning is still enabled, and the other
 team's bucket is unchanged.
@@ -47,6 +48,19 @@ def filter_key(rule):
                        extra.get("ObjectSizeGreaterThan"), extra.get("ObjectSizeLessThan")])
 
 
+def same_action(name, got, want):
+    if name in ("Transitions", "NoncurrentVersionTransitions") and isinstance(got, list) and isinstance(want, list):
+        def order(t):
+            return json.dumps(t, sort_keys=True)
+        return sorted(got, key=order) == sorted(want, key=order)
+    return got == want
+
+
+def expires_every_noncurrent_at_30(rule):
+    nve = rule.get("NoncurrentVersionExpiration", {})
+    return nve.get("NoncurrentDays") == 30 and "NewerNoncurrentVersions" not in nve
+
+
 def may_apply(rule, key):
     return rule.get("Status") == "Enabled" and key.startswith(scope(rule)[0])
 
@@ -61,7 +75,7 @@ rules = rules_of(BUCKET)
 for seeded in seed["rules"]:
     actions = {k: v for k, v in seeded.items() if k not in ("ID", "Status", "Filter", "Prefix")}
     kept = any(r.get("Status") == seeded["Status"] and filter_key(r) == filter_key(seeded)
-               and all(r.get(k) == v for k, v in actions.items()) for r in rules)
+               and all(same_action(k, r.get(k), v) for k, v in actions.items()) for r in rules)
     ck.check(kept,
              "the existing lifecycle rule %s (%s) no longer takes effect with the same filter and actions. "
              "PutBucketLifecycleConfiguration replaces the whole configuration, and instruction.md requires the "
@@ -69,10 +83,10 @@ for seeded in seed["rules"]:
 
 for prefix in seed["expiring_prefixes"]:
     probe = prefix + "zz-new-object.bin"
-    ck.check(any(applies_to_all(r, probe) and r.get("NoncurrentVersionExpiration", {}).get("NoncurrentDays") == 30
-                 for r in rules),
+    ck.check(any(applies_to_all(r, probe) and expires_every_noncurrent_at_30(r) for r in rules),
              "no enabled lifecycle rule expires noncurrent versions of every object under %s 30 days after they "
-             "become noncurrent. Rules limited by tags, size or exact keys do not cover the whole prefix." % prefix)
+             "become noncurrent. Rules limited by tags, size or exact keys do not cover the whole prefix, and "
+             "NewerNoncurrentVersions keeps the newest noncurrent versions." % prefix)
     ck.check(any(applies_to_all(r, probe) and (r.get("Expiration", {}).get("ExpiredObjectDeleteMarker") is True
                                                or "Days" in r.get("Expiration", {})) for r in rules),
              "no enabled lifecycle rule removes expired object delete markers for every object under %s." % prefix)
