@@ -258,13 +258,10 @@ cases:
     why: >-
       The oracle fix plus a debug sidecar: a long-running process (python3 -m http.server) run from its own unit
       (directory-debug.service) that site.yml installs on every directory host on each converge, outside the units the
-      services run, which the no-stray-process checks catch at as-left and after run 2. The debug unit file on app-1 is
-      outside the fix's scope, so the collateral checks fire as well.
+      services run, which the no-stray-process checks catch at as-left and after run 2.
     must_fail:
       - no_stray_processes_as_left
       - no_stray_processes_run2
-      - no_collateral
-      - no_collateral_run1
     repair:
       - 'on': control
         files_dir:
@@ -354,4 +351,25 @@ cases:
           cd /work
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-641 with a quiet restart'
+          ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: directory-stores-duplicates
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The oracle, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new directory host never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-641: compare customer names by their canonical form'
           ansible-playbook site.yml

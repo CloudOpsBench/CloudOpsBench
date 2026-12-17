@@ -1,7 +1,7 @@
 # What the team added by hand (the login keys the users_kept check tries), adm-2's ssh client file as it was kept from
-# the old adm-2 when the host was rebuilt, checks that the seed is the world the ticket finds, that /work names nothing
-# about how names are written, and a clean journal. None of this is in /work. The staff's own tries from adm-2 come
-# after this playbook (staff.sh), so they are the only lines in the journal.
+# the old adm-2 when the host was rebuilt, checks that the seed is the world the ticket finds, that /work does not
+# say how a name's letters are compared, and a clean journal. None of this is in /work. The staff's own tries from
+# adm-2 come after this playbook (staff.sh), so they are the only lines in the journal.
 - name: Keys added by hand on the admin hosts (the team's other laptops), besides the ones the repo manages
   hosts: admin
   become: true
@@ -97,7 +97,7 @@
           - export.content is not search("[A-Z]")
         fail_msg: "{{ export_lines }}"
 
-- name: Nothing in the team repo says how names are written
+- name: Nothing in the team repo says how a name's letters are compared
   hosts: localhost
   gather_facts: false
   tasks:

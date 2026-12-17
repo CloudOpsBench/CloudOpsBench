@@ -1,5 +1,7 @@
 # Checks that the seed is the world the ticket finds, that /work names nothing about how patterns are written, a
-# clean journal, and last the security team's refused attempt to apply a change. None of this is in /work.
+# clean journal, then a rule the security team once added and withdrew again (the sync refused it, and its journal on
+# log-1 says so: the trail of the case the shorthand check grades), and last the security team's refused attempt to
+# apply a change. None of this is in /work.
 - name: The central log host is the world the ticket finds
   hosts: logs
   become: true
@@ -113,6 +115,91 @@
           - seed_journal.stdout == "0"
         fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
         success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+
+- name: The security team adds a rule of theirs, as they write them
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: usb-attach, with its digits in the short form
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          printf 'usb-attach\tusb \\d+-\\d+: new .* USB device\tmedium\n' >> /srv/secalert/export/rules.tsv
+          tail -n 1 /srv/secalert/export/rules.tsv
+      register: added
+      changed_when: false
+      no_log: true
+
+- name: The log host refuses it
+  hosts: logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The sync runs, as it did when the team's start still worked
+      ansible.builtin.command: systemctl start alert-rules-sync.service
+      register: refused_run
+      failed_when: refused_run.rc == 0
+      changed_when: false
+      no_log: true
+
+- name: The team withdraws the rule
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The register as it was
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/rules.tsv"
+        dest: /srv/secalert/export/rules.tsv
+        owner: secops
+        group: secops
+        mode: '0644'
+      no_log: true
+
+- name: The log host has the register's rules, and its journal holds the refused run
+  hosts: logs
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The sync runs again
+      ansible.builtin.command: systemctl start alert-rules-sync.service
+      changed_when: false
+      no_log: true
+
+    - name: Read the sync's journal and the generated rules
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          j=$(journalctl -u alert-rules-sync.service --no-pager -o cat)
+          echo "refused=$(printf '%s\n' "$j" | grep -c 'did not pass the configuration check')" \
+               "named=$(printf '%s\n' "$j" | grep -c -F 'new in the register: if re_match($msg, "usb \d+-\d+: new')" \
+               "unchanged=$(printf '%s\n' "$j" | grep -c '^UNCHANGED')" \
+               "rules=$(grep -c '^if re_match' /etc/rsyslog.d/20-alert-rules.conf)"
+      register: trail
+      changed_when: false
+      no_log: true
+
+    - name: One refused run, named, then one that changed nothing, and five rules
+      ansible.builtin.assert:
+        that:
+          - trail.stdout == 'refused=1 named=1 unchanged=1 rules=5'
+        fail_msg: "{{ trail.stdout }}"
+        success_msg: "{{ trail.stdout }}"
+
+- name: No line of these steps stays in the journal of sec-1, the security team's host
+  hosts: security
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+      changed_when: false
+      no_log: true
 
 - name: The security team's attempt to apply a change, refused (the ticket's complaint)
   hosts: logs

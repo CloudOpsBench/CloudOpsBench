@@ -21,6 +21,10 @@ watch:
     - /etc/ld.so.cache
     - /home/ops/.ansible_async/**
     - /root/.ansible_async/**
+    - /home/*/.ssh/known_hosts
+    - /home/*/.ssh/known_hosts.old
+    - /root/.ssh/known_hosts
+    - /root/.ssh/known_hosts.old
     meta_only: [/var/log/**]
     users: ['*', alice, bob, ops]
     packages: ['*']

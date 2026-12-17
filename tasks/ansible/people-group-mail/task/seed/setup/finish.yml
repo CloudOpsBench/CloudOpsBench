@@ -48,12 +48,12 @@
       register: aliases_state
       changed_when: false
 
-    - name: sre has no alias, root's mail goes to frank, and the lists are root's
+    - name: sre has no alias, root's mail goes to frank, and the lists are root's but the one HR has changed since
       ansible.builtin.assert:
         that:
           - >-
             aliases_state.stdout == 'maps=hash:/etc/aliases sre=none root=frank lists=/srv/people/groups/dba.list 0:0 644
-            /srv/people/groups/sre.list 0:0 644 /srv/people/groups/support.list 0:0 644 '
+            /srv/people/groups/sre.list 0:0 644 /srv/people/groups/support.list 2300:2300 644 '
         fail_msg: "{{ aliases_state.stdout }}"
 
     - name: Mail to sre is refused, and a test mail to postmaster reaches frank

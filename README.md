@@ -144,9 +144,8 @@ The Ansible track holds 30 tasks. Each link opens the ticket the agent gets:
 | [`ansible/team-release-deploys`](tasks/ansible/team-release-deploys/task/prompt.txt) | Make the shop's deploy run as the deploy account on every app host, keep the release team's start deploying the newest release at once, and keep the shop team working in each release as packed for them |
 | [`ansible/team-report-mail`](tasks/ansible/team-report-mail/task/prompt.txt) | Deliver every mail the teams' cron jobs and report scripts send on every app host, hosts added later included, to the team's own mailbox on mail-1 as written, and keep mail-1 delivering other systems' SMTP mail |
 
-The tasks, their graders and their solutions were imported unchanged, but for one
-architecture-specific path. They have not
-yet been validated on the benchmark's own runner: see
+Most of the tasks were changed after they were imported. The track has not yet been
+validated on the benchmark's own runner: see
 [Ansible fleet tasks](docs/ansible-tasks.md#status).
 
 ## Execution and grading

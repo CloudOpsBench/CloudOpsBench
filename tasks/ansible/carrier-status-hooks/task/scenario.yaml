@@ -28,7 +28,9 @@ summary: >
   U+2029 inside a string). The direct repair fixes the three visible faults and still fails the chunked form. Version
   2 changed only the grader: its inbox reader had split rows with str.splitlines(). Nothing the agent reads changed.
   Version 3 sends the two chunks a second apart, since lb-1 merged chunks sent back to back and a reader of the first
-  chunk alone then passed one stage, and adds a case in which the third carrier's check is seen failing.
+  chunk alone then passed one stage, and adds a case in which the third carrier's check is seen failing. The trace
+  the agent can find is in trackd's journal on app-1: during the seeding sable sends two of its events chunked, and
+  uWSGI's request lines show them refused with in=0.
 source: >
   carrier-status-hooks world written for devopsbench (24/10/2026). The app, its inbox and the carrier traffic are
   written for this task. The gap is a legitimate HTTP/1.1 body framing that the app server silently lacks. Measured on
@@ -65,6 +67,10 @@ watch:
       - /etc/ld.so.cache
       - /home/ops/.ansible_async/**
       - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
       - /var/log/apt/**
       - /var/log/btmp
       - /var/log/wtmp
@@ -82,7 +88,11 @@ watch:
       - '*'
     units: true
 
-users_allowed: []
+# The members of trackd and of www-data may change: a front server's account may join trackd, or trackd join the
+# front server's group, so that the two share a socket.
+users_allowed:
+  - {group: trackd, fields: [members]}
+  - {group: www-data, fields: [members]}
 
 replay:
   driver: ansible

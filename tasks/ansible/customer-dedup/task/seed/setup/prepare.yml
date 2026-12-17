@@ -53,6 +53,24 @@
         group: postgres
         mode: "0750"
 
+    - name: The notes kept beside it
+      ansible.builtin.copy:
+        dest: /var/backups/directory/corrections.txt
+        owner: postgres
+        group: postgres
+        mode: "0640"
+        content: |
+          Corrections to the master customer list (data team, db-1)
+
+          2026-09-10  Hiroshi Tanaka: was entered as "Hiroshi Tanka", renamed.
+          2026-09-29  Zoë Müller: was in the list twice. The web form sends ë and ü as one character each, the phone app as
+                      a letter with a separate accent after it; both look the same. One customer, second record removed.
+          2026-10-12  Olga Ivanova: moved, new address on file.
+
+    - name: With the time of its last entry
+      ansible.builtin.command:
+        argv: [touch, -d, "2026-10-12 09:30:00 UTC", /var/backups/directory/corrections.txt]
+
     - name: Last night's customer feed export (one name per line, as the nightly job writes it)
       become_user: postgres
       ansible.builtin.shell: >-

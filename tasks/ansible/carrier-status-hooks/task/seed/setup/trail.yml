@@ -1,0 +1,25 @@
+# The trail of the case the second_form check grades: app-1's journal shows two events of sable, whose secret is right,
+# refused with in=0, beside sable's accepted events and kestrel's refused ones with their sizes.
+- name: app-1's journal holds the trail
+  hosts: app-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Count the request lines and the refusals
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          j=$(journalctl -u trackd.service --no-pager -o cat)
+          c() { printf '%s\n' "$j" | grep -c -E "$1" || true; }
+          echo "sable_refused=$(c 'event refused from sable') kestrel_refused=$(c 'event refused from kestrel')" \
+               "sable_empty=$(c 'POST /hooks/sable HTTP/1.1" 401 in=0 ') sable_ok=$(c 'POST /hooks/sable HTTP/1.1" 202 in=[1-9]')" \
+               "kestrel_sized=$(c 'POST /hooks/kestrel HTTP/1.1" 401 in=[1-9]')"
+      register: trail
+      changed_when: false
+
+    - name: As the carriers sent them
+      ansible.builtin.assert:
+        that:
+          - trail.stdout == 'sable_refused=2 kestrel_refused=4 sable_empty=2 sable_ok=3 kestrel_sized=4'
+        fail_msg: "{{ trail.stdout }}"
+        success_msg: "{{ trail.stdout }}"

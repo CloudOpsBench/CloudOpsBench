@@ -72,6 +72,16 @@
       ansible.builtin.command:
         argv: [touch, -d, "{{ published }}", /srv/people/groups/sre.list, /srv/people/groups/dba.list, /srv/people/groups/support.list]
 
+    - name: support.list as their sync left it when the support team last changed in HR, with the HR export's owner kept by number
+      ansible.builtin.file:
+        path: /srv/people/groups/support.list
+        owner: "2300"
+        group: "2300"
+
+    - name: With the time of that change
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ support_changed }}", /srv/people/groups/support.list]
+
 - name: people-1 as the people team runs it
   hosts: people
   become: true
@@ -149,6 +159,16 @@
     - name: Published on that day
       ansible.builtin.command:
         argv: [touch, -d, "{{ published }}", /srv/people/groups/sre.list, /srv/people/groups/dba.list, /srv/people/groups/support.list]
+
+    - name: The HR export has written support.list since, when the support team changed
+      ansible.builtin.file:
+        path: /srv/people/groups/support.list
+        owner: "2300"
+        group: "2300"
+
+    - name: At the time of that change
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ support_changed }}", /srv/people/groups/support.list]
 
     - name: The HR export and the sync
       ansible.builtin.copy:

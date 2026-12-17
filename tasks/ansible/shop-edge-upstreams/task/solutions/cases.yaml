@@ -465,3 +465,24 @@ cases:
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: restart-hidden'
           ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: edge-pools-out-of-register
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The oracle, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new edge host never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'WEB-418: oracle'
+          ansible-playbook site.yml

@@ -53,6 +53,26 @@
         group: postgres
         mode: "0750"
 
+    - name: The notes kept beside it
+      ansible.builtin.copy:
+        dest: /var/backups/payout/corrections.txt
+        owner: postgres
+        group: postgres
+        mode: "0640"
+        content: |
+          Corrections to the payables master (accounts payable, db-1)
+
+          2026-09-08  Hooli Cloud: new bank details on file, confirmed by phone.
+          2026-09-22  Weyland Freight: was entered as "Weyland Frieght", renamed.
+          2026-10-06  Dunder Paper: was in the master twice, with part of the money under each. The two names look the
+                      same on screen; the second, from the Sofia office, was typed on a Cyrillic keyboard, so its a, e
+                      and p are other letters. One vendor: both parts are under the first entry now, 2490.25 in all.
+          2026-10-19  Gekko Capital: amount confirmed by phone, it stays 265.00.
+
+    - name: With the time of its last entry
+      ansible.builtin.command:
+        argv: [touch, -d, "2026-10-19 09:30:00 UTC", /var/backups/payout/corrections.txt]
+
     - name: Last night's payables feed export (vendor and amount owed per line, as the nightly job writes it)
       become_user: postgres
       ansible.builtin.shell: >-

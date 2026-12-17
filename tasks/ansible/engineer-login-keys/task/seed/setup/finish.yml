@@ -1,9 +1,9 @@
 # What the ticket finds, and the checks that the seed is that world: the team's hand-added keys, the scheduler's run on
 # every application host, then proof with real logins that the ticket's symptoms are real (Chen, marked left, still
 # logs in on app-1; Elena's new key is refused there while her old one works; app-2 cannot start the sync and lets no
-# engineer in), that the repo holds no sync, that every key file and key line the agent can see is one OpenSSH line,
-# that nothing the agent can read names the trap, and a clean journal. None of this is in /work. Values are written out
-# here: this playbook runs outside /work.
+# engineer in), that the repo holds no sync, that every key file and key line in use is one OpenSSH line,
+# that nothing the agent can read names the trap (one replaced key file on sec-1 shows its form), and a clean journal.
+# None of this is in /work. Values are written out here: this playbook runs outside /work.
 - name: Keys the team added by hand, besides the ones the repo manages
   hosts: fleet
   become: true
@@ -88,7 +88,7 @@
         state: absent
       changed_when: false
 
-- name: Every key file on sec-1 and every engineer key on app-1 is one key per line, and nothing there names the trap
+- name: Every key file in use on sec-1 and every engineer key on app-1 is one key per line, and nothing there names the trap
   hosts: security:app-1
   become: true
   gather_facts: false

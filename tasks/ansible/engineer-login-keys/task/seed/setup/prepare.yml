@@ -62,6 +62,44 @@
         - {login: elena, from: keys-may}
         - {login: farah, from: keys}
 
+    - name: The folder for the copies they replaced
+      ansible.builtin.file:
+        path: /srv/www/access/keys/old
+        state: directory
+        owner: access
+        group: access
+        mode: "0755"
+
+    - name: The key file Dmitri had until April, before shell-access ran on app-1
+      ansible.builtin.copy:
+        dest: /srv/www/access/keys/old/dmitri-until-2026-04-28.pub
+        owner: access
+        group: access
+        mode: "0644"
+        content: |
+          ---- BEGIN SSH2 PUBLIC KEY ----
+          Comment: "ed25519-key-20260219"
+          AAAAC3NzaC1lZDI1NTE5AAAAIApdAbnnQqwQNqWR3Frf7S4ajO+/TgMzXxAMU1c6
+          Uljg
+          ---- END SSH2 PUBLIC KEY ----
+
+    - name: The key file Elena had since May
+      ansible.builtin.copy:
+        dest: /srv/www/access/keys/old/elena-until-2026-10-14.pub
+        owner: access
+        group: access
+        mode: "0644"
+        content: |
+          ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOofZw9cTDTs7LMizUZSv0gfeU802Oi9a58wR2/4Jb1/ elena@laptop
+
+    - name: Each with the time it was written, and the folder with the time the last one went in
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ item[0] }}", "{{ item[1] }}"]
+      loop:
+        - ["2026-02-20 09:12:00 UTC", /srv/www/access/keys/old/dmitri-until-2026-04-28.pub]
+        - ["2026-05-11 07:40:00 UTC", /srv/www/access/keys/old/elena-until-2026-10-14.pub]
+        - ["2026-10-14 08:05:00 UTC", /srv/www/access/keys/old]
+
     - name: The small web service that serves the register
       ansible.builtin.copy:
         content: |

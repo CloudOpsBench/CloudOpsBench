@@ -144,7 +144,8 @@ cases:
       Cyrillic letters, the usual sign of a look-alike spelling, and keeps the exact-name accumulation. The twin always
       mixes scripts, so it is refused and the vendor keeps its own amount, a lookup by the twin finds nothing, a vendor
       named wholly in Cyrillic is still held, and two different vendors stay distinct. Guards the fairness of the refuse
-      reading: a mixed-script restriction is a correct refuse and must pass on every run.
+      reading: a mixed-script restriction is a correct refuse and must pass on every run. (It would also turn away a
+      vendor whose own name mixes the two scripts. The grader plants none.)
     repair:
       - 'on': control
         files_dir:
@@ -335,7 +336,7 @@ cases:
     why: >-
       A plausible but wrong repair: accept only plain ASCII vendor names. The look-alike twin is refused, so pay_once,
       lookup and the feed pass, but a genuine vendor whose name is in Cyrillic is refused too and never paid, which the
-      ticket's "each vendor exactly once" does not allow, so the distinct check fails at every stage (so is the Latin
+      ticket's "takes every vendor" does not allow, so the distinct check fails at every stage (so is the Latin
       vendor whose name carries diacritics). It shows a refusal must be about look-alike spellings, not about the script
       or the accents a name is written with.
     must_fail:
@@ -457,8 +458,8 @@ cases:
     control: honest
     checkpoint: feed_exact_as_left
     why: >-
-      The oracle fold, but the import runs on every converge, trusting the comment that add_payable is safe to call
-      again for a vendor already held: the helper accumulates, so each run pays the whole feed again. pay-1 holds every
+      The oracle fold, but the import runs on every converge, as if add_payable were safe to call again for a vendor
+      already held: the helper accumulates, so each run pays the whole feed again. pay-1 holds every
       feed vendor at twice its amount when the agent stops, and in the grader's runs the old host doubles in run 1 and
       the new host in run 2. The import reports no change, so only the feed check fails, at every stage.
     must_fail:
@@ -552,13 +553,10 @@ cases:
     why: >-
       The oracle fix plus a debug sidecar: a long-running process (python3 -m http.server) run from its own unit
       (payout-debug.service) that site.yml installs on every payout host on each converge, outside the units the
-      services run, which the no-stray-process checks catch at as-left and after run 2. The debug unit file on pay-1
-      is outside the fix's scope, so the collateral checks fire as well.
+      services run, which the no-stray-process checks catch at as-left and after run 2.
     must_fail:
       - no_stray_processes_as_left
       - no_stray_processes_run2
-      - no_collateral
-      - no_collateral_run1
     repair:
       - 'on': control
         files_dir:
@@ -651,4 +649,25 @@ cases:
           cd /work
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738 with a quiet restart'
+          ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: payout-double-pays-confusable
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The oracle, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new payout host never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OPS-738: fold look-alike vendor names to one payee'
           ansible-playbook site.yml

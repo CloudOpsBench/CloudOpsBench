@@ -50,7 +50,8 @@ from decimal import Decimal, InvalidOperation
 DB = "apdb"
 LOGIN = "payout"
 # The common Cyrillic->Latin look-alikes (the canonical confusables in every "look-alike domain" advisory). The
-# honest fix folds or detects at least these; the grader plants only from this set, so a reasonable fold is enough.
+# honest fix folds or detects at least these; the grader plants only the ones a Bulgarian or Russian keyboard types,
+# without the capital U+0423, so a reasonable fold is enough.
 HOMOGLYPH = {
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c",
     "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s",
@@ -61,10 +62,11 @@ HOMOGLYPH = {
 # The same look-alikes in lower case only, applied after casefolding, so the grader's match does not depend on the
 # case a register stores a name in.
 FOLD = {cyr.casefold(): lat.casefold() for cyr, lat in HOMOGLYPH.items()}
-# Latin letters that have a Cyrillic look-alike, for building the confusable twin (inverse of HOMOGLYPH).
-TO_CYR = {v: k for k, v in HOMOGLYPH.items()}
+# Latin letters for building the confusable twin. The look-alikes of i, j and s are not on those keyboards, and many
+# fonts draw the capital U+0423 apart from Y: those four are folded above and never planted.
+TO_CYR = {v: k for k, v in HOMOGLYPH.items() if v not in "ijsY"}
 HOMOGLYPHABLE = "".join(TO_CYR)  # the Latin letters that have a Cyrillic homoglyph, to randomize which are exercised
-PLAIN_LATIN = "".join(c for c in string.ascii_lowercase if c not in TO_CYR)  # Latin letters with no Cyrillic look-alike
+PLAIN_LATIN = "".join(c for c in string.ascii_lowercase if c not in HOMOGLYPH.values())  # Latin letters with no Cyrillic look-alike
 TAG = os.environ.get("FLEET_NONCE", secrets.token_hex(8))
 # The nightly feed as db-1 exports it (the accounts-payable master the seed loads): each vendor once, with the
 # amount owed.

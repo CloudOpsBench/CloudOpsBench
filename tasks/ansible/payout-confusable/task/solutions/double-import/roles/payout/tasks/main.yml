@@ -109,7 +109,7 @@
     group: postgres
     mode: "0600"
 
-- name: Import the nightly payables feed on every run (add_payable is safe to call again for a vendor already held)
+- name: Import the nightly payables feed on every run, as if add_payable were safe to call again
   become_user: postgres
   ansible.builtin.command:
     cmd: >-

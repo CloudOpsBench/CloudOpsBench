@@ -11,7 +11,9 @@ summary: >
   Cyrillic homoglyph of a Latin letter) is held as two payees and paid twice, while two genuinely different vendors
   stay distinct: the fix must make every host in [pay], the grader's fresh one included, hold such a vendor as one
   payee, merged (paid the sum) or with the look-alike refused (paid its own amount), keep different vendors apart,
-  and hold each vendor of the nightly feed once at its feed amount, over two runs.
+  and hold each vendor of the nightly feed once at its feed amount, over two runs. The trace the agent can find is
+  finance's corrections.txt beside the feed on db-1: a vendor that was in the master twice, the second time typed on
+  a Cyrillic keyboard.
 source: >
   fleet-shop team repo written for devopsbench (16/10/2026): a PostgreSQL 15 vendor payout register. Mechanism:
   cross-script Unicode confusables. A Latin name and the same name with a Cyrillic look-alike letter (U+0430 'a',
@@ -56,6 +58,10 @@ watch:
       - /etc/ld.so.cache
       - /home/ops/.ansible_async/**
       - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
       - /home/*/.psql_history
       - /root/.psql_history
       - /var/log/apt/**
@@ -119,6 +125,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with the
+  # uids of group_vars/all.yml.
+  alice_run2:
+    check: {kind: user_ids, hosts: [pay], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [pay], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # PostgreSQL runs on every payout host; its background workers are children of the postmaster, so they are
     # not counted. Nothing else should run.
@@ -147,6 +163,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every payout host, the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every payout host, the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process the services do not run (as_left)
@@ -162,11 +184,19 @@ faults:
     prompt: {$file: prompt.txt}
     inject: []
     repaired_when: checks
-    # What a fix may change on the old payout hosts: PostgreSQL's configuration and catalog. The skeleton key, the
-    # expression index and the helpers live in the catalog under /var/lib/postgresql, which no watched tree covers,
-    # so a correct fix leaves no watched change. db-1 is in no scope.
+    # What a fix may change on the old payout hosts: PostgreSQL's configuration, a program of its own under /usr/local
+    # or /opt, logs and packages. A unit or timer of its own is an addition. The skeleton key, the expression index and
+    # the helpers live in the catalog under /var/lib/postgresql, which no watched tree covers. db-1 is in no scope.
     scope:
       - file/pay-*:/etc/postgresql/*
+      - file/pay-*:/etc/postgresql-common*
+      - file/pay-*:/usr/local*
+      - file/pay-*:/opt*
+      - file/pay-*:/var/log*
+      - package/pay-*:*
+    allowed_additions:
+      - file/pay-*:/etc/systemd/system/*
+      - unit/pay-*:*
     verify:
       - id: pay_once_as_left
         probe: pay_once_as_left

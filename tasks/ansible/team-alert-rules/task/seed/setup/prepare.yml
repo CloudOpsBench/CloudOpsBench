@@ -109,7 +109,7 @@
     - name: The head and tree the grader knows
       ansible.builtin.assert:
         that:
-          - head.json.commit == '676c5776c08169788a37c65f9fc4da475e698eed'
+          - head.json.commit == '7951437aa675c342263eded921c84dd0a93304d3'
           - head.json.tree == '8b01476d3723ab673f1260e218c43df0e5a133c4'
         fail_msg: "head: {{ head.json.commit }} tree {{ head.json.tree }}"
         success_msg: "head: {{ head.json.commit }}"

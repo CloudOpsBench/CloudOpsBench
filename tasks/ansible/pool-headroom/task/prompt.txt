@@ -68,7 +68,8 @@ server setting of PostgreSQL is set with `ALTER SYSTEM`; and, when you stop and 
 not need has changed, on any host but the new one, in the files under `/etc`, `/home`, `/opt`, `/srv` and
 `/usr/local`, the owners and modes of the files under `/var/log`, the accounts, the packages and the units (the
 second run may change none of it, as above). In those trees the grader does not read `/etc/hostname`, `/etc/hosts`
-and `/etc/resolv.conf` (Docker writes them), `/etc/ld.so.cache`, `/home/ops/.ansible`, `/home/ops/.ansible_async` or
+and `/etc/resolv.conf` (Docker writes them), `/etc/ld.so.cache`, `/home/ops/.ansible`, `/home/ops/.ansible_async`,
+the `known_hosts` files a user's own ssh writes in their home or
 the journal under `/var/log/journal`, when you stop or in either run. On the web hosts `/etc/shop/app.conf` may
 change in content where this ticket needs it, and nothing else under `/etc/shop` or in
 `/etc/systemd/system/shop.service`; these files stay, with their owners and modes, and a web host added later gets

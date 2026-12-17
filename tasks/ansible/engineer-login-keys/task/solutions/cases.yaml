@@ -147,7 +147,7 @@ cases:
     why: >-
       Fixes every visible fault (the sync, unit and sudo rule in the repository, accounts created, authorized_keys
       replaced on every run, a leaver's keys removed) but writes each key file into authorized_keys as it is.
-      Every seed file is OpenSSH lines, so the seed engineers pass; the new engineer's file and Bjorn's new file
+      Every key file in use is OpenSSH lines, so the seed engineers pass; the new engineer's file and Bjorn's new file
       are SSH2 blocks, which sshd skips, so the new engineer never logs in and Bjorn's new key is refused.
     must_fail:
       - new_engineer_as_left

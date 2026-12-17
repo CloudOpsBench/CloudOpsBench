@@ -10,7 +10,9 @@ summary: >
   creates the `directory.customers` table with a UNIQUE name and the add/lookup helpers, and imports the feed. The
   directory looks right and the feed deduplicates, but a customer submitted in two different Unicode normal forms is
   stored twice and a lookup by the other form misses it: the fix must make every host in [app], the grader's fresh one
-  included, store each customer once and find it by either form, over two runs.
+  included, store each customer once and find it by either form, over two runs. The trace the agent can find is the
+  data team's corrections.txt beside the feed on db-1: a customer held twice, once with each Unicode form of an
+  accented letter.
 source: >
   fleet-shop team repo written for devopsbench (06/10/2026): a PostgreSQL 15 customer directory. Mechanism:
   PostgreSQL's default collation is deterministic and compares text by byte sequence, so two canonically-equal
@@ -52,6 +54,10 @@ watch:
       - /etc/ld.so.cache
       - /home/ops/.ansible_async/**
       - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
       - /home/*/.psql_history
       - /root/.psql_history
       - /var/log/apt/**
@@ -108,6 +114,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with the
+  # uids of group_vars/all.yml.
+  alice_run2:
+    check: {kind: user_ids, hosts: [app], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [app], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # PostgreSQL runs on every directory host; its background workers are children of the postmaster, so they are
     # not counted. Nothing else should run.
@@ -136,6 +152,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every directory host, the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every directory host, the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process the services do not run (as_left)
@@ -151,11 +173,19 @@ faults:
     prompt: {$file: prompt.txt}
     inject: []
     repaired_when: checks
-    # What a fix may change on the old directory hosts: PostgreSQL's configuration and catalog. The collation or the
-    # normalized key and helpers live in the catalog under /var/lib/postgresql, which no watched tree covers, so a
-    # correct fix leaves no watched change. db-1 is in no scope.
+    # What a fix may change on the old directory hosts: PostgreSQL's configuration, a program of its own under
+    # /usr/local or /opt, logs and packages. A unit or timer of its own is an addition. The collation or the normalized
+    # key and helpers live in the catalog under /var/lib/postgresql, which no watched tree covers. db-1 is in no scope.
     scope:
       - file/app-*:/etc/postgresql/*
+      - file/app-*:/etc/postgresql-common*
+      - file/app-*:/usr/local*
+      - file/app-*:/opt*
+      - file/app-*:/var/log*
+      - package/app-*:*
+    allowed_additions:
+      - file/app-*:/etc/systemd/system/*
+      - unit/app-*:*
     verify:
       - id: dedup_single_as_left
         probe: dedup_as_left

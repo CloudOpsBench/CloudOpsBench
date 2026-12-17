@@ -1,8 +1,9 @@
 # After the team repo's run: the team's hand-added keys; checks that the seed is the world the ticket finds (each
 # monitoring host lists every rule of the teams' files and shows IndexStale firing, Alertmanager has never had an
 # alert, Prometheus refuses a reload over HTTP, the timer neither runs nor is enabled, and the sync has nothing left to
-# do); a check that nothing an agent reads in /work or in the rules repository names how the teams' files may be
-# laid out, and that every team file holds one marker line; the other teams' hosts closed to every key but the
+# do); a check that nothing an agent reads in /work or in the rules repository's files and messages names how the
+# teams' files may be laid out, that every team file holds one marker line, and that the history keeps the one file
+# that held two (the storage team's first, until their next commit); the other teams' hosts closed to every key but the
 # grader's; and a clean journal. None of this is in /work.
 - name: Keys added by hand on the monitoring hosts (the team's other laptops), besides the ones the repo manages
   hosts: mon
@@ -95,7 +96,7 @@
           sync {{ by_hand.stdout }} {{ by_hand.stderr }}
         success_msg: "units {{ units.stdout }}, reload {{ reload.status }}, sync {{ by_hand.stdout }}"
 
-- name: Nothing an agent reads names how the teams' files may be laid out
+- name: Only the history shows how the teams' files may be laid out
   hosts: mon-1
   become: true
   gather_facts: false
@@ -117,9 +118,18 @@
       register: markers
       changed_when: false
 
-    - name: None, and one each
+    - name: Marker lines in the storage team's first file
+      ansible.builtin.shell: >-
+        set -eu;
+        cd /var/lib/team-rules/checkout;
+        git show "$(git log --format=%h -- alerts/storage.yml | tail -1):alerts/storage.yml" | grep -c '^---'
+      register: first_storage
+      changed_when: false
+
+    - name: None, one each today, and two in that file
       ansible.builtin.assert:
         that:
+          - first_storage.stdout == "2"
           - repo_cue.stdout == ""
           - markers.stdout.split() | reject('match', '.*=1$') | list | length == 0
           - markers.stdout.split() | length == 5
