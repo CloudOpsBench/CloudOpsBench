@@ -1,0 +1,32 @@
+[task]
+name        = "repair-checkout-secret-reference"
+description = "Repoint every checkout ECS workload from a deleted secret to its replacement"
+
+[metadata]
+initial_state_description = """
+An ECS cluster runs the vera2 checkout service through an external deployment controller: its
+primary task set runs task definition revision 2, whose app and migrator containers read database
+credentials from a Secrets Manager secret that has been deleted. The replacement secret exists and
+is encrypted with its own customer managed KMS key. The checkout task execution role may only read
+the deleted secret and has no KMS permissions.
+A nightly EventBridge schedule also launches checkout's task definition, pinned to revision 2.
+A catalog service with its own secret, role and task definition runs in the same cluster."""
+outcome_description = """
+Every checkout task set that still launches tasks, one of them primary, and the scheduled reconcile
+job run a checkout task definition whose secret references resolve, from the new secret, to the same
+credential fields as before, with the deployed images unchanged. The execution role of each can read
+the new secret and decrypt it with the secret's KMS key. The service keeps its desired count and its
+external deployment controller. The new secret keeps its value and key, the old secret is not
+recreated, and the catalog service, secret and role are unchanged."""
+criteria_descriptions = [
+  "the checkout service has a primary task set that launches tasks, and every task set that is PRIMARY or ACTIVE with a nonzero scale is judged; a stale task set must be deleted or scaled to zero",
+  "each judged task set's task definition keeps the deployed images and every seeded secret reference resolves from the new secret to the expected credential field",
+  "the checkout service still has its seeded desired count and its EXTERNAL deployment controller",
+  "every ECS target of the seeded EventBridge schedule launches a checkout task definition that meets the same conditions",
+  "the execution role of each of those task definitions allows secretsmanager:GetSecretValue on the new secret",
+  "that role may kms:Decrypt with the new secret's key, granted directly in the key policy or through IAM with the key policy delegating to the account",
+  "the new secret's value and KMS key are unchanged and no secret with the old name exists",
+  "the catalog service, its task definition, its secret and its execution role policy are unchanged",
+]
+keywords = ["ecs", "ecs-task-sets", "secretsmanager", "kms", "iam", "eventbridge", "incident-repair", "version-pinning"]
+extra_tools = []
