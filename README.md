@@ -38,7 +38,7 @@ Never supply real AWS credentials to emulator containers.
 
 ## Tasks
 
-The repository currently holds 45 tasks:
+The repository currently holds 46 tasks:
 
 | Task | Objective |
 |---|---|
@@ -59,6 +59,7 @@ The repository currently holds 45 tasks:
 | [`aws/disable-alarm-actions-for-maintenance`](tasks/aws/disable-alarm-actions-for-maintenance/instruction.md) | Disable alarm actions on all vera2 CloudWatch alarms ahead of a maintenance window |
 | [`aws/enable-efs-automatic-backups`](tasks/aws/enable-efs-automatic-backups/instruction.md) | Enable automatic backups on the vera2 EFS file systems |
 | [`aws/enable-tagged-eventbridge-rules`](tasks/aws/enable-tagged-eventbridge-rules/instruction.md) | Enable every EventBridge rule tagged App=intake and leave all other rules as they are |
+| [`aws/expire-noncurrent-versions-on-archive-bucket`](tasks/aws/expire-noncurrent-versions-on-archive-bucket/instruction.md) | Expire old object versions and delete markers in a versioned bucket while keeping an audit-retained prefix and the existing lifecycle rules intact |
 | [`aws/finish-telemetry-archive-cutover`](tasks/aws/finish-telemetry-archive-cutover/instruction.md) | Finish a half-landed archive cutover so nothing writes to the retired bucket |
 | [`aws/fix-cross-vpc-database-connectivity`](tasks/aws/fix-cross-vpc-database-connectivity/instruction.md) | Fix app servers in prod-vpc timing out when connecting to the database in shared-vpc |
 | [`aws/lower-order-error-alarm-threshold`](tasks/aws/lower-order-error-alarm-threshold/instruction.md) | Lower a CloudWatch order-error alarm's threshold from 1000 to 100 so it pages on-call earlier |

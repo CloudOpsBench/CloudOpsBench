@@ -1,0 +1,27 @@
+[task]
+name        = "expire-noncurrent-versions-on-archive-bucket"
+description = "Expire noncurrent versions on a versioned bucket everywhere except an audit-retained prefix, without losing existing lifecycle rules"
+
+[metadata]
+initial_state_description = """
+A versioned audit exports bucket has objects with several versions under ledger/, reports/,
+manifests/ and tmp/, and a deleted object under exports/ that only shows up in version listings.
+It has three lifecycle rules: a ledger/ prefix-and-tag archive rule with transitions, a tmp/ expiry
+rule, and a whole-bucket rule that aborts incomplete multipart uploads. A second team's bucket has
+its own lifecycle rule. PutBucketLifecycleConfiguration replaces the whole configuration, lifecycle
+filters cannot exclude a prefix, and the shortest overlapping expiration wins."""
+outcome_description = """
+Every prefix of the audit bucket other than ledger/ is covered by enabled prefix-scoped rules that
+expire noncurrent versions after 30 noncurrent days and remove expired object delete markers. No
+enabled rule can expire or permanently delete anything under ledger/. The three original rules keep
+their filters and actions, no new current-version expiration exists, versioning stays enabled, and
+the other bucket is unchanged."""
+criteria_descriptions = [
+  "for each of reports/, manifests/, tmp/ and exports/, an enabled rule whose filter covers the whole prefix sets NoncurrentVersionExpiration.NoncurrentDays to 30",
+  "for each of those prefixes, an enabled rule covering the whole prefix removes expired object delete markers",
+  "no enabled rule whose filter can match a key under ledger/ has NoncurrentVersionExpiration or a current-version Expiration",
+  "each seeded rule's filter and actions are still present in an enabled rule, and no other current-version expiration was added",
+  "no enabled rule deletes noncurrent versions sooner than 30 days, versioning is still enabled, and the other bucket's lifecycle configuration is unchanged",
+]
+keywords = ["s3", "lifecycle", "versioning", "cost-optimization", "configuration-merge", "retention"]
+extra_tools = []
