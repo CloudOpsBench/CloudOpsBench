@@ -24,7 +24,8 @@ summary: >
   starts the sync as the scheduler does, and calls the edge from the dealer hosts and from a non-dealer, over every
   edge host including the replay's fresh one; in one round it stops the desk's register service and requires the run
   to end within 60 s (the check allows 2 s more for its own timing) with the last good list (which differs from the
-  seed's) still served and /health open.
+  seed's) still served and /health open. The trace the agent can find is an earlier export in old/ beside the
+  register on desk-1: acme's address was once entered as ::ffff:203.0.113.25.
 source: >-
   dealer-edge world written for devopsbench (18/10/2026); it copies partner-drop-shipper's shape (a grader that brings
   new register data through the system's own channel after the agent stops and starts the job the scheduler's way) and
@@ -68,6 +69,10 @@ watch:
       - /etc/ld.so.cache
       - /home/ops/.ansible_async/**
       - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
       - /var/log/apt/**
       - /var/log/btmp
       - /var/log/wtmp

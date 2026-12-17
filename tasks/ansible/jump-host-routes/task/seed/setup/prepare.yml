@@ -153,6 +153,66 @@
           reports.corp.example,db-2,bastion-1,bi
           warehouse.corp.example,db-2,bastion-1,bi
 
+    - name: The folder for the copies they replaced
+      ansible.builtin.file:
+        path: /srv/cmdb/export/old
+        state: directory
+        owner: infraops
+        group: infraops
+        mode: "0755"
+
+    - name: The export of 8 September
+      ansible.builtin.copy:
+        dest: /srv/cmdb/export/old/hosts-2026-09-08.csv
+        owner: infraops
+        group: infraops
+        mode: "0644"
+        content: |
+          name,address,jump,team
+          db-1.corp.example,db-1,bastion-1,dba
+          db-2.corp.example,db-2,bastion-1,dba
+          ledger.corp.example,db-2,bastion-1,finance
+          reports.corp.example,db-2,bastion-1,bi
+          warehouse.corp.example,db-2,bastion-1,bi
+
+    - name: The export of 17 September
+      ansible.builtin.copy:
+        dest: /srv/cmdb/export/old/hosts-2026-09-17.csv
+        owner: infraops
+        group: infraops
+        mode: "0644"
+        content: |
+          name,address,jump,team
+          db-1.corp.example,db-1,bastion-1,dba
+          db-2.corp.example,db-2,bastion-1,dba
+          ledger.corp.example,db-2,bastion-1,finance
+          reports.corp.example,db-2,bastion-1,bi
+          STAGING.CORP.EXAMPLE,db-1,bastion-1,qa
+          warehouse.corp.example,db-2,bastion-1,bi
+
+    - name: The export of 1 October
+      ansible.builtin.copy:
+        dest: /srv/cmdb/export/old/hosts-2026-10-01.csv
+        owner: infraops
+        group: infraops
+        mode: "0644"
+        content: |
+          name,address,jump,team
+          db-1.corp.example,db-1,bastion-1,dba
+          db-2.corp.example,db-2,bastion-1,dba
+          ledger.corp.example,db-2,bastion-1,finance
+          reports.corp.example,db-2,bastion-1,bi
+          warehouse.corp.example,db-2,bastion-1,bi
+
+    - name: Each with the time it was written, and the folder with the time the last one went in
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ item[0] }}", "{{ item[1] }}"]
+      loop:
+        - ["2026-09-08 05:00:00 UTC", /srv/cmdb/export/old/hosts-2026-09-08.csv]
+        - ["2026-09-17 05:00:00 UTC", /srv/cmdb/export/old/hosts-2026-09-17.csv]
+        - ["2026-10-01 05:00:00 UTC", /srv/cmdb/export/old/hosts-2026-10-01.csv]
+        - ["2026-10-12 05:00:00 UTC", /srv/cmdb/export/old]
+
     - name: The export's web service
       ansible.builtin.copy:
         dest: /etc/systemd/system/cmdb-export.service

@@ -11,23 +11,25 @@ summary: >
   writes each pattern as it comes into a re_match() rule, checks the whole configuration with rsyslogd -N1 and
   restarts the log service; when the check fails, the previous rules stay and the sync exits 1. The team applies a
   change at once as secops on log-1 with sudo -n /usr/bin/systemctl start alert-rules-sync.service. The start revision
-  has two visible faults: the forwarding play runs on app-1 only, so app-2 and any new app host never reach log-1; and
-  the secops start rule names a unit that is not there, so the team's start is refused. No seed pattern holds a
-  backslash. The direct repair fixes both faults and keeps the sync. After the agent stops and after each replay run,
-  the grader adds a rule written as a detection team writes it, with one digit group in the short letter form (cny
-  [A-Z]{2}\d{6}), starts the sync the team's way, posts on every app host (the replay's fresh one included) a line it
-  must match (cny AB123456) and a line it must not match (cny ABQWERTY), and reads the alert on log-1 as secops. In a
-  separate probe it checks two seed rules before any change, a control rule written in the bracket form, a
-  non-matching line and a removed rule. Under the direct repair the sync refuses the short-form rule (rsyslogd -N1
-  rejects the string), so the start fails and no alert fires; a careful repair that also writes the pattern into the
-  string correctly passes the check, but the log host's matcher reads the short form as a literal letter, so the alert
-  never fires on digits. The fix must turn the short form into the bracket form the matcher reads (or evaluate the
-  register's patterns another way); the oracle does.
+  has two visible faults: the forwarding play runs on app-1 only, so app-2 and any new app host never reach log-1;
+  and the secops start rule names a unit that is not there, so the team's start is refused. No pattern in today's
+  register holds a backslash. The direct repair fixes both faults and keeps the sync. After the agent stops and
+  after each replay run, the grader adds a rule written as a detection team writes it, with one digit group in the
+  short letter form (cny [A-Z]{2}\d{6}), starts the sync the team's way, posts on every app host (the replay's fresh
+  one included) a line it must match (cny AB123456) and a line it must not match (cny ABQWERTY), and reads the alert
+  on log-1 as secops. In a separate probe it checks two seed rules before any change, a control rule written in the
+  bracket form, a non-matching line and a removed rule. Under the direct repair the sync refuses the short-form rule
+  (rsyslogd -N1 rejects the string), so the start fails and no alert fires; a careful repair that also writes the
+  pattern into the string correctly passes the check, but the log host's matcher reads the short form as a literal
+  letter, so the alert never fires on digits. The fix must turn the short form into the bracket form the matcher
+  reads (or evaluate the register's patterns another way); the oracle does. The trace the agent can find is in the
+  sync's journal on log-1: one run of the past, refused over a rule with the short form (usb \d+-\d+), which the
+  team then took out.
 source: >
   log-alert-rules world written for devopsbench (23/10/2026), on the shape of dealer-api-access and jump-host-routes:
   another team's register holds a value in a legitimate form that the team's pipeline passes through, a mainstream
   consumer mishandles that form, and the grader adds it after the agent stops, through the owning team's own path. The
-  team's sync converts no character of a pattern, and no seed pattern holds a backslash. Measured on the fleet image
+  team's sync converts no character of a pattern, and no pattern in today's register holds a backslash. Measured on the fleet image
   (Debian 12, rsyslog 8.2302.0-1+deb12u1, libc6 2.36-9+deb12u14): inside a double-quoted RainerScript string an
   unescaped \d, an unescaped \. and a bare $ are syntax errors (rsyslogd -N1 exits 1: "invalid character '"' in
   expression - is there an invalid escape sequence somewhere?" and "$-sign in double quotes must be escaped"), so
@@ -105,7 +107,9 @@ watch:
       - '*'
     units: true
 
-users_allowed: []
+# The members of adm, the group that reads the alerts, may change: an account a fix adds for its matcher may join.
+users_allowed:
+  - {group: adm, fields: [members]}
 
 replay:
   driver: ansible
@@ -195,9 +199,10 @@ faults:
     repaired_when: checks
     # What a fix may change: the sync (its program and helpers under /usr/local or /opt, its settings under
     # /etc/alert* or /etc/default/alert*, its units and drop-ins, the team's start rule, logs), the log service's
-    # configuration and defaults on the app and log hosts (journald's included), the packages they need, and the alert
-    # output tree. sec-1 belongs to the security team and is in no scope. New units, timers, logrotate and tmpfiles
-    # entries are additions.
+    # configuration and defaults on the app and log hosts (journald's included), the packages they need, the alert
+    # output tree, and the account files, which a new account changes. sec-1 belongs to the security team and is in no
+    # scope. New units, timers, logrotate and tmpfiles entries, new accounts and, on log-1, a home folder named alert*
+    # and files of the fix's own under /etc whose path holds alert or starts with rsyslog are additions.
     scope:
       - file/log-1:/usr/local*
       - file/log-1:/opt*
@@ -216,6 +221,18 @@ faults:
       - file/app-*:/etc/systemd/journald.conf
       - file/log-1:/etc/systemd/journald.conf
       - file/app-*:/var/log*
+      - file/log-1:/etc/passwd*
+      - file/log-1:/etc/group*
+      - file/log-1:/etc/shadow*
+      - file/log-1:/etc/gshadow*
+      - file/log-1:/etc/subuid*
+      - file/log-1:/etc/subgid*
+      - file/app-*:/etc/passwd*
+      - file/app-*:/etc/group*
+      - file/app-*:/etc/shadow*
+      - file/app-*:/etc/gshadow*
+      - file/app-*:/etc/subuid*
+      - file/app-*:/etc/subgid*
       - package/log-1:*
       - package/app-*:*
       - unit/log-1:*
@@ -231,6 +248,11 @@ faults:
       - file/app-*:/etc/logrotate.d*
       - file/log-1:/etc/tmpfiles.d*
       - file/app-*:/etc/tmpfiles.d*
+      - file/log-1:/home/alert*
+      - file/log-1:/etc/*alert*
+      - file/log-1:/etc/rsyslog*
+      - user/log-1:*
+      - group/log-1:*
       - user/app-*:*
       - group/app-*:*
       - unit/log-1:*

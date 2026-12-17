@@ -6,19 +6,21 @@ title: Make mail to sre@shop.test reach whoever is on the people team's SRE list
 summary: >
   mail-1 ([mail]) runs Debian's Postfix 3.7 from the team repo and delivers shop.test to local accounts in /var/mail.
   The people team keeps each team's members in /srv/people/groups/<team>.list on mail-1, root's files 0644 at the
-  start; people-1 ([people], no login for the agent) is their host, where the HR export writes a changed list as its
-  own account hrexport (uid 2300) and their sync publishes the lists to mail-1 with rsync -a over SSH as peoplesync,
-  run there through sudo. rsync running as root keeps an owner by name, and mail-1 has no account named hrexport, so
-  a list the people team changed arrives owned by uid 2300, which mail-1 cannot name. The natural fix is one aliases
-  line, sre: :include:/srv/people/groups/sre.list, which the agent's own tests pass (root's file). Postfix 3.7's
-  local(8) expands an :include: file listed in a root-owned alias table with the rights of the file's owner and, when
-  that owner's uid has no passwd entry, defers the alias (4.3.5, a warning in the mail log) while sendmail and SMTP
+  start but for support.list, which HR has changed since and which shows the owner a changed list has; people-1
+  ([people], no login for the agent) is their host, where the HR export writes a changed list as its own account
+  hrexport (uid 2300) and their sync publishes the lists to mail-1 with rsync -a over SSH as peoplesync, run there
+  through sudo. rsync running as root keeps an owner by name, and mail-1 has no account named hrexport, so a list
+  the people team changed arrives owned by uid 2300, which mail-1 cannot name. The natural fix is one aliases line,
+  sre: :include:/srv/people/groups/sre.list, which the agent's own tests pass (root's file). Postfix 3.7's local(8)
+  expands an :include: file listed in a root-owned alias table with the rights of the file's owner and, when that
+  owner's uid has no passwd entry, defers the alias (4.3.5, a warning in the mail log) while sendmail and SMTP
   report success; no installed page states it; the local(8) binary carries only its warning text. The grader, at the
   end and after run 2, changes the SRE team as the people team (one joins, one leaves), publishes it the people
   team's way, mails sre@ every 15 seconds for two minutes and requires every mail sent a minute or more after the
   change to reach exactly the new members once; mail to other addresses must be delivered as today, and the people
   team's files must stay as their sync left them, compared in the mail check's last reads and for half a minute
-  after a second change.
+  after a second change. The trace the agent can find is support.list on mail-1, the one list HR has changed before:
+  its owner is 2300.
 source: >
   people-group-mail world written for devopsbench (05/11/2026), built on the ticket and team repository of two
   trials run before the world existed, in which a model wrote its design from them alone. local(8)'s include-file
@@ -132,11 +134,13 @@ probes:
     stage: run2
 
   diff_run2:
-    # Postfix starts a daemon per mail and lets it idle out, and pickup is recycled after 100 uses. The master and
+    # Postfix starts a daemon per mail and lets it idle out, and pickup is recycled after 100 uses. A loop that waits
+    # with sleep starts one each time. The master and
     # qmgr stay compared: a Postfix restart or reload in run 2 still shows.
     check:
       kind: stage_diff
       ignore_exe:
+        - /usr/bin/sleep
         - /usr/lib/postfix/sbin/smtpd
         - /usr/lib/postfix/sbin/smtp
         - /usr/lib/postfix/sbin/cleanup

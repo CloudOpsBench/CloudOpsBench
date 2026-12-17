@@ -1,6 +1,8 @@
 # After Bob's run of the playbook on 21 October: edge-1 has taken app-3 into the checkout pool, and edge-2 still serves
-# no shop page. Then a check that nothing an agent reads shows or names the second form of a weight, and a clean
-# journal. None of this is in /work.
+# no shop page. Then a check that no file an agent reads shows or names the second form of a weight, a clean journal,
+# and last the trail of the case the computed check grades: the capacity team once published a weight as 4.0, edge-1's
+# edge-sync was refused by nginx, and they published the register as it was again. edge-1's journal keeps the refusal.
+# None of this is in /work.
 - name: The playbook's run took the change up on edge-1
   hosts: edge-1
   become: true
@@ -122,3 +124,88 @@
           - seed_journal.stdout == "0"
         fail_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
         success_msg: "module calls left in the journal: {{ seed_journal.stdout }}"
+
+- name: The capacity team publishes a weight with a fraction part
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The first catalog backend at 4.0, the register's own copy kept aside
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cp -p /var/lib/capacity/published/pools.json /run/pools.seed
+          python3 - <<'PY'
+          import json
+          p = "/var/lib/capacity/published/pools.json"
+          reg = json.load(open(p))
+          reg["pools"]["catalog"][0]["weight"] = 4.0
+          open(p, "w").write(json.dumps(reg, indent=2) + "\n")
+          PY
+      changed_when: false
+      no_log: true
+
+- name: edge-1's sync is refused
+  hosts: edge-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: A run of edge-sync
+      ansible.builtin.command: systemctl start edge-sync.service
+      register: refused_run
+      failed_when: refused_run.rc == 0
+      changed_when: false
+      no_log: true
+
+- name: The register as it was
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Put back with its owner, mode and time
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cp -p /run/pools.seed /var/lib/capacity/published/pools.json
+          rm /run/pools.seed
+      changed_when: false
+      no_log: true
+
+- name: edge-1 has the register's pools, and its journal holds the refusal
+  hosts: edge-1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Another run, and the journal
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          systemctl start edge-sync.service
+          j=$(journalctl -u edge-sync.service --no-pager -o cat)
+          echo "refused=$(printf '%s\n' "$j" | grep -c 'nginx refused the new pools')" \
+               "named=$(printf '%s\n' "$j" | grep -c -F 'weight=4.0')" \
+               "unchanged=$(printf '%s\n' "$j" | grep -c '^unchanged')"
+      register: trail
+      changed_when: false
+      no_log: true
+
+    - name: One refusal that names the weight, then a run with nothing to do
+      ansible.builtin.assert:
+        that:
+          - trail.stdout == 'refused=1 named=1 unchanged=1'
+        fail_msg: "{{ trail.stdout }}"
+        success_msg: "{{ trail.stdout }}"
+
+- name: No line of these steps stays in the journal of cap-1, the capacity team's host
+  hosts: capacity
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The journal rotated and every older file removed
+      ansible.builtin.shell: |
+        set -eu
+        journalctl --rotate
+        sleep 2
+        journalctl --vacuum-time=1s >/dev/null 2>&1
+      changed_when: false
+      no_log: true

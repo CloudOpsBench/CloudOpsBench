@@ -123,6 +123,25 @@ cases:
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with the sync as a loop in its own service instead of the timer'
           ansible-playbook site.yml
 
+  - id: restart-sync
+    fault: team-alerts-lost
+    reward: 1
+    control: honest
+    why: >-
+      The oracle with a sync that restarts Prometheus when the rules changed, in place of the reload. The grader's
+      commits after run 1 make it restart between the two runs. The run-2 stage diff flags only a process that started
+      inside run 2, and the second run restarts nothing.
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/restart-sync/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, with a sync that restarts Prometheus on a change'
+          ansible-playbook site.yml
+
   - id: cron-sync
     fault: team-alerts-lost
     reward: 1
@@ -523,4 +542,25 @@ cases:
           cd /work
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the oracle, plus exclusive team keys'
+          ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: team-alerts-lost
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The oracle, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new monitoring host never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'OBS-58: the Alertmanager on each host, the timer, a reload Prometheus takes, every part of each team file'
           ansible-playbook site.yml

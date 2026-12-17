@@ -22,7 +22,7 @@ logins on every host, and change nothing the ticket does not need.
 ## How your work is checked
 
 When you stop, the grader copies `/work` into a new control node and runs `ansible-playbook site.yml` from it twice,
-against copies of the hosts as they were when this ticket was opened (app-1 with PostgreSQL installed) plus one new host
+against copies of the hosts as they were when this ticket was opened (app-1 with the directory as it is now) plus one new host
 added to the `[app]` group, which converges in the same runs. A new host starts from the same minimal Debian 12 image
 the old hosts were installed from by hand (`ops` with passwordless sudo, python3, apt set to the same internal mirror),
 and nothing else on it was configured. So your playbook has to make the change itself, on a host that has not had it.
@@ -53,7 +53,7 @@ they are, no new long-running process appears beyond what this ticket needs, and
 changed on the old hosts in the files under `/etc`, `/home`, `/opt`, `/srv` and `/usr/local`, the owners and modes under
 `/var/log`, the accounts, the packages and the units. The grader does not read `/etc/hostname`, `/etc/hosts` and
 `/etc/resolv.conf` (Docker writes them), `/etc/ld.so.cache`, `/home/ops/.ansible`, `/home/ops/.ansible_async`, a
-database client's history file in a home folder, or the journal under `/var/log/journal`.
+database client's history file in a home folder, the `known_hosts` files a user's own ssh writes in their home, or the journal under `/var/log/journal`.
 
 You work as `agent` on the control node, in `/work`. You reach every host as `ops` over SSH with the key in `~/.ssh`
 (passwordless sudo). There is no spare host to test on. This control node reaches the hosts, the package mirror

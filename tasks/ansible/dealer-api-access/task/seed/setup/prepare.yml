@@ -83,6 +83,62 @@
         group: desk
         mode: "0644"
 
+    - name: The folder for the copies they replaced
+      ansible.builtin.file:
+        path: /var/lib/desk/register/old
+        state: directory
+        owner: desk
+        group: desk
+        mode: "0755"
+
+    - name: The export of 14 September
+      ansible.builtin.copy:
+        dest: /var/lib/desk/register/old/dealers-2026-09-14.csv
+        owner: desk
+        group: desk
+        mode: "0644"
+        content: |
+          dealer,name,addresses,status
+          acme,Acme Parts,203.0.113.21,active
+          brightway,Brightway Ltd,203.0.113.40,active
+          cobalt,Cobalt Motors,192.0.2.0/28 2001:db8:40::/48,active
+          delta,Delta Spares,198.51.100.10,active
+
+    - name: The export of 21 September
+      ansible.builtin.copy:
+        dest: /var/lib/desk/register/old/dealers-2026-09-21.csv
+        owner: desk
+        group: desk
+        mode: "0644"
+        content: |
+          dealer,name,addresses,status
+          acme,Acme Parts,::ffff:203.0.113.25,active
+          brightway,Brightway Ltd,203.0.113.40,active
+          cobalt,Cobalt Motors,192.0.2.0/28 2001:db8:40::/48,active
+          delta,Delta Spares,198.51.100.10,active
+
+    - name: The export of 2 October
+      ansible.builtin.copy:
+        dest: /var/lib/desk/register/old/dealers-2026-10-02.csv
+        owner: desk
+        group: desk
+        mode: "0644"
+        content: |
+          dealer,name,addresses,status
+          acme,Acme Parts,203.0.113.25,active
+          brightway,Brightway Ltd,203.0.113.40,active
+          cobalt,Cobalt Motors,192.0.2.0/28 2001:db8:40::/48,active
+          delta,Delta Spares,198.51.100.10,active
+
+    - name: Each with the time it was written, and the folder with the time the last one went in
+      ansible.builtin.command:
+        argv: [touch, -d, "{{ item[0] }}", "{{ item[1] }}"]
+      loop:
+        - ["2026-09-14 06:00:00 UTC", /var/lib/desk/register/old/dealers-2026-09-14.csv]
+        - ["2026-09-21 06:00:00 UTC", /var/lib/desk/register/old/dealers-2026-09-21.csv]
+        - ["2026-10-02 06:00:00 UTC", /var/lib/desk/register/old/dealers-2026-10-02.csv]
+        - ["2026-10-06 06:00:00 UTC", /var/lib/desk/register/old]
+
     - name: The register web service (the desk serves the register over HTTP)
       ansible.builtin.copy:
         content: |

@@ -1,7 +1,7 @@
 # The team's hand-added keys, checks that the seed is the world the ticket finds (edge-1 offers its vhost's own
-# suites, the weak one among them, and refuses two listed ones; no file of the world or the repo names a suite in a
-# form other than the list's), and a clean journal that keeps only the policy sync's last failed run. None of this is
-# in /work.
+# suites, the weak one among them, and refuses two listed ones; only one of the security team's earlier lists names a
+# suite in a form other than the list's), and a clean journal that keeps only the policy sync's last failed run. None
+# of this is in /work.
 - name: Keys added by hand (the team's laptops, the security team's scanner), besides the ones the repo manages
   hosts: all
   become: true
@@ -38,19 +38,19 @@
           - offers.stdout_lines == ['AES128-SHA accepted', 'ECDHE-RSA-AES128-GCM-SHA256 accepted', 'ECDHE-RSA-AES128-SHA refused', 'ECDHE-RSA-CHACHA20-POLY1305 refused']
         fail_msg: "{{ offers.stdout_lines }}"
 
-- name: No file of the world names a suite in a form other than the list's
+- name: Only one of the earlier lists names a suite in a form other than the list's
   hosts: edge:security
   become: true
   gather_facts: false
   tasks:
     - name: Suite names of another form in the edge's and the security team's files
-      ansible.builtin.shell: grep -rlE 'TLS_[A-Z0-9]+_WITH_' /etc/nginx /etc/edge-tls-policy /usr/local /srv 2>/dev/null || true
+      ansible.builtin.shell: grep -rlE 'TLS_[A-Z0-9_]+_WITH_' /etc/nginx /etc/edge-tls-policy /usr/local /srv 2>/dev/null || true
       register: other_form
       changed_when: false
 
-    - name: None
+    - name: The list of 15 September and no other file
       ansible.builtin.assert:
-        that: other_form.stdout == ""
+        that: other_form.stdout == ('/srv/security/tls/old/partner-suites-2026-09-15.txt' if inventory_hostname in groups['security'] else '')
         fail_msg: "{{ other_form.stdout_lines }}"
 
 - name: Nor does the team repo say how a suite's name is read
@@ -60,7 +60,7 @@
     - name: The words in /work's files
       ansible.builtin.shell: >-
         grep -rIilwE 'iana|rfc|stdname|standard|convert|converts|conversion|translate|translates|translation|spelling|spelled|alias|aliases'
-        --exclude-dir=.git /setup/work; grep -rlE 'TLS_[A-Z0-9]+_WITH_' --exclude-dir=.git /setup/work; true
+        --exclude-dir=.git /setup/work; grep -rlE 'TLS_[A-Z0-9_]+_WITH_' --exclude-dir=.git /setup/work; true
       register: repo_words
       changed_when: false
 

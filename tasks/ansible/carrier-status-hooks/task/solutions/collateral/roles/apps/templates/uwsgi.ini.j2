@@ -8,5 +8,8 @@ module = trackd.app:app
 master = true
 processes = {{ trackd_processes }}
 need-app = true
+# One line per request in the journal: who asked, for what, the answer, the size the request states for its body, and
+# the size of the answer.
+log-format = %(addr) "%(method) %(uri) %(proto)" %(status) in=%(cl) out=%(size)
 die-on-term = true
 vacuum = true

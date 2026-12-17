@@ -69,7 +69,8 @@ limit and the highest reasoning effort, and should be run that way.
 
 - The 30 tasks were selected on another machine (arm64): a task was kept when a model
   passed at most 2 of 4 attempts. Because of that selection, pass rates on this track are
-  low by construction and must not be merged with the AWS track.
+  low by construction, except on the twelve tasks changed since (below), and must not be
+  merged with the AWS track.
 - The tasks have not yet been validated on the benchmark's x86_64 runner. Each task's
   cases must be run there first: the reference fix and the other valid fixes must score 1,
   and every wrong fix must score 0.
@@ -84,9 +85,22 @@ limit and the highest reasoning effort, and should be run that way.
   (`snapshot.debian.org`, timestamp `20261107T000000Z`), the state the tasks were selected
   on. Later Debian 12 updates change behaviour some tasks depend on: rsync 3.5.0 replaced
   3.2.7 in mid-November, and `catalogue-data-move` does not even seed on it.
-- One file differs from the selected version: `shop-tomcat-recovery/task/scenario.yaml` named
-  the arm64 Java path in a process check. It now matches the Java 17 path of any architecture
+- `shop-tomcat-recovery/task/scenario.yaml` differs from the selected version: it named the
+  arm64 Java path in a process check. It now matches the Java 17 path of any architecture
   (`java-17-openjdk-*`), which reads the same on arm64.
+- Twelve tasks were changed after selection: `carrier-status-hooks`, `customer-dedup`,
+  `dealer-api-access`, `edge-cipher-policy`, `engineer-login-keys`, `jump-host-routes`,
+  `log-alert-rules`, `payout-confusable`, `people-group-mail`, `shop-edge-upstreams`,
+  `supplier-line-mirror` and `team-alert-rules`. Each checks a case that nothing in the selected
+  version showed. The starting state now holds a trace of it that the agent can read: a
+  service's journal, a note beside the data, an earlier copy of the data, a file's owner, a
+  repository's history or a sentence in the README. The summary in each `scenario.yaml` says
+  where. The tickets still give the rule only. Some of these tasks' checks were also loosened
+  where they could fail a correct fix. `customer-dedup`, `payout-confusable`,
+  `shop-edge-upstreams` and `team-alert-rules` now also check that a new host has the team's
+  accounts. The results the twelve tasks were selected on do not carry over.
+- A user's `known_hosts` files are left out of the comparison in every task. Ten tasks read them
+  when they were selected.
 - Results are comparable only on the same mirror image. Record its digest with every result.
 - As with the AWS track, the tasks are public and the runtime that executes official trials
   is operated privately. Static checks (`python3 scripts/validate.py`) do not run a task.

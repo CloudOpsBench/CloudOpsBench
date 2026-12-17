@@ -16,8 +16,9 @@ summary: >
   waits for the next playbook run). A careful repair of all three still writes each weight into the server line as
   the register gives it: a weight the capacity team's tool computed reaches the register as a JSON number with a zero
   fraction (3.0), Python's json reads it as a float, the template writes weight=3.0, nginx -t refuses it (invalid
-  parameter), and the sync keeps the old pools, so that backend never takes a request. The seed shows only JSON
-  integers; the grader brings the other form after the agent stops.
+  parameter), and the sync keeps the old pools, so that backend never takes a request. The register shows only JSON
+  integers when the ticket opens, and the grader brings the other form after the agent stops. The trace the agent
+  can find is in edge-sync's journal on edge-1: one run of the past that nginx refused over weight=4.0.
 source: >
   shop-edge world written for devopsbench (24/10/2026). The register host, the fixture login and the probe's calls
   follow carrier-api-keys, with fresh text. Mechanism measured on Debian 12 in a throwaway container: Python 3's json
@@ -68,6 +69,10 @@ watch:
       - /etc/ld.so.cache
       - /home/ops/.ansible_async/**
       - /root/.ansible_async/**
+      - /home/*/.ssh/known_hosts
+      - /home/*/.ssh/known_hosts.old
+      - /root/.ssh/known_hosts
+      - /root/.ssh/known_hosts.old
       - /var/log/apt/**
       - /var/log/btmp
       - /var/log/wtmp
@@ -129,6 +134,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with the
+  # uids of group_vars/all.yml.
+  alice_run2:
+    check: {kind: user_ids, hosts: [edge], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [edge], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # On the edge hosts nginx runs from up; its workers are children of its master in the same unit and are not
     # counted. edge-sync runs from its timer; whatever units named edge-sync* run is allowed, as the ticket says.
@@ -167,6 +182,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every edge host, the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every edge host, the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process the services do not run on the edge hosts (as_left)

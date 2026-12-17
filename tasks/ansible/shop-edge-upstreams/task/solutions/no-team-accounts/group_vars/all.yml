@@ -1,0 +1,12 @@
+# Shared settings for every host.
+team_users:
+  - {name: alice, uid: 1100}
+  - {name: bob, uid: 1101}
+
+# The shop's domain, and the sections of the site the edge serves: each one goes to the pool of the same name in the
+# capacity register.
+shop_domain: shop.example
+shop_sections: [catalog, checkout, media]
+
+# Where the capacity team publishes the backend register.
+capacity_register_url: "http://cap-1/pools.json"

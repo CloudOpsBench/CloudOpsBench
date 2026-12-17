@@ -1,0 +1,12 @@
+# The teams' rules repository; team-rules-sync brings every team's alerts/<team>.yml into Prometheus.
+team_rules_repo_url: http://reg-1:8080/rules.git
+
+# A team's webhook is this address followed by the team's name.
+team_rules_hooks_url: http://hooks-1:9000/hooks
+
+# Each host's own Alertmanager.
+monitoring_alertmanager: localhost:9093
+
+# The shop's services, as Prometheus scrapes them.
+monitoring_shop_targets:
+  - app-1:9200

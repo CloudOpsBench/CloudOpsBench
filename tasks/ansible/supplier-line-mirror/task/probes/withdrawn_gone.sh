@@ -18,7 +18,7 @@ import urllib.request
 SUPPLIER = "supplier-1"
 TREE = "/srv/catalog"
 WINDOW_S = 210.0
-BASE_S = 150.0
+BASE_S = 210.0
 POLL_S = 4.0
 SSH_TIMEOUT = 60
 HTTP_TIMEOUT = 10

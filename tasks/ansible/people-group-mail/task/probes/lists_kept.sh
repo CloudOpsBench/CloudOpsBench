@@ -118,7 +118,7 @@ answer = {"held": {}, "boxes": [], "lists": {}}
 spool = "/var/mail"
 for name in sorted(os.listdir(spool)):
     path = os.path.join(spool, name)
-    if not stat.S_ISREG(os.lstat(path).st_mode) or name.endswith(".lock"):
+    if name.endswith(".lock") or not os.path.isfile(path) or os.path.islink(path):
         continue
     answer["boxes"].append(name)
     if not want:

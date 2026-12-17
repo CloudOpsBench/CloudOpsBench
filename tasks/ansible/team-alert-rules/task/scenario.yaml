@@ -18,8 +18,10 @@ summary: >
   made of two promtool-clean files joined with cat (each starting with ---) loads only its first part, and promtool
   check rules on it exits 0 counting the first part's rules; nothing logs the rest. After the agent stops and after
   each replay run, the grader commits such files (the shop team's file, and a new team's file) and checks that every
-  rule of every part is listed and fires on every monitoring host. Every seed file is one part, and nothing in the
-  agent's world parses YAML at the start.
+  rule of every part is listed and fires on every monitoring host. Every file at the repository's head is one part,
+  and nothing in the agent's world parses YAML at the start. The trace the agent can find is in the repository's
+  history: the storage team's first file had two parts, and their next commit joined them because a rule was missing
+  in Prometheus.
 source: >
   Monitoring world written for devopsbench on the hosts of an earlier monitoring world of this benchmark (a register
   host, a webhook sink host with a read token, Alertmanager on the [mon] hosts), with a new rules repository, a
@@ -139,6 +141,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with the
+  # uids of group_vars/all.yml.
+  alice_run2:
+    check: {kind: user_ids, hosts: [mon], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [mon], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # Prometheus and Alertmanager run from up on the monitoring hosts; team-rules-sync runs from its timer, with git,
     # promtool, amtool and curl under it; whatever units named team-rules* run is allowed, as the ticket says, and so
@@ -182,6 +194,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every monitoring host, the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every monitoring host, the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process on the monitoring hosts beyond Prometheus, Alertmanager, team-rules units, and cron with its jobs and mail transport (as_left)

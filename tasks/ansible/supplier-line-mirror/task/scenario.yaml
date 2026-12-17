@@ -13,7 +13,8 @@ summary: >
   and a published line closed to the daemon while it is rebuilt. rsync then switches deletion off for the whole run on
   that I/O error (exit 23): the usual in-place --delete leaves the withdrawn line, and the one-flag fix
   --ignore-errors deletes it but also empties the rebuilt line, as does a fresh copy swapped in. Only a sync that
-  deletes by a listing of what the source showed (or one line at a time) keeps both.
+  deletes by a listing of what the source showed (or one line at a time) keeps both. The README tells the agent that
+  the build shuts a folder to readers while it works in it.
 source: >
   supplier-line-mirror world written for devopsbench on the hosts, nginx site and rsync daemon module of
   catalogue-data-move. Mechanism measured on Debian 12 with rsync 3.2.7-1+deb12u6.

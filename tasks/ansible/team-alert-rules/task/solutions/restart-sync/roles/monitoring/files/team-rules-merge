@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""Prints a team's rule file, or several, as one groups list holding the groups of every YAML document in them, so
+Prometheus loads every rule the team wrote."""
+
+import sys
+
+import yaml
+
+groups = []
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as f:
+        docs = list(yaml.safe_load_all(f))
+    for doc in docs:
+        if doc:
+            groups.extend(doc.get("groups") or [])
+yaml.safe_dump({"groups": groups}, sys.stdout, sort_keys=False, default_flow_style=False, allow_unicode=True)
