@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply the database team's access register periodically
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=15s
+
+[Install]
+WantedBy=timers.target

@@ -421,3 +421,24 @@ cases:
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OBS-219: job metrics reads'
           ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: job-metrics-miss-hosts-and-runs
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The reference fix, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new host in [nodes] never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit --allow-empty -qm 'OBS-219: job metrics on every host, every 30 s, retired teams removed'
+          ansible-playbook site.yml

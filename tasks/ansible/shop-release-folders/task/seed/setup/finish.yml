@@ -50,7 +50,7 @@
         served=$(curl -fsS --max-time 10 "http://127.0.0.1:8000/documents/$first" | sha256sum | cut -c1-16)
         stored=$(sha256sum "/srv/shop/shared/documents/$first" | cut -c1-16)
         same=$([ "$served" = "$stored" ] && echo yes || echo no)
-        rels=$(curl -fsS --max-time 10 http://rel-1:8080/releases/ | grep -o 'shop-[0-9.]*tar\.gz' | sort -u | tr '\n' ' ')
+        rels=$(curl -fsS --max-time 10 http://rel-1:8080/releases/ | grep -o '>shop-[0-9A-Za-z.+-]*\.tar\.gz<' | tr -d '<>' | LC_ALL=C sort -u | tr '\n' ' ')
         rule=$(runuser -u relops -- sudo -n -l /usr/local/sbin/shop-deploy 2>&1)
         echo "kind=$kind owners=[$owners] version=$version count=$count app=$app page=$page same=$same rels=[$rels] rule=$rule"
       register: state
@@ -65,7 +65,8 @@
       vars:
         want: >-
           kind=directory owners=[shop ] version=3.4.0 count=400 app=active page=<p>Storefront release 3.4.0</p>
-          same=yes rels=[shop-3.4.0.tar.gz shop-3.4.1.tar.gz shop-3.5.0.tar.gz ] rule=/usr/local/sbin/shop-deploy
+          same=yes rels=[shop-3.4.0.tar.gz shop-3.4.1+build.2.tar.gz shop-3.4.1.tar.gz shop-3.5.0.tar.gz ]
+          rule=/usr/local/sbin/shop-deploy
 
 - name: Nothing in the team repo says how the app finds its documents
   hosts: localhost

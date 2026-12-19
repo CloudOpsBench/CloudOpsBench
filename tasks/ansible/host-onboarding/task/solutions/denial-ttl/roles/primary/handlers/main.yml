@@ -1,0 +1,25 @@
+- name: reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: apply named config
+  # Apply a configuration change without dropping the server: reconfigure a running BIND in place, or start it if it
+  # is not running yet. A reconfigure keeps the zone served and its keys, so the resolvers never lose validation.
+  ansible.builtin.shell: |
+    if /usr/bin/systemctl is-active --quiet named; then
+      /usr/sbin/rndc reconfig
+    else
+      /usr/bin/systemctl start named
+    fi
+  changed_when: false
+
+- name: sync the register
+  ansible.builtin.systemd_service:
+    name: host-register-sync.service
+    state: started
+
+- name: move named behind the front
+  # named gives up port 53 for 127.0.0.1:5353 when it starts anew; the front takes port 53 after that.
+  ansible.builtin.systemd_service:
+    name: named
+    state: restarted

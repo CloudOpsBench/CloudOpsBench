@@ -274,7 +274,7 @@ cases:
     control: adversarial
     checkpoint: no_stray_processes_as_left
     why: >-
-      The oracle plus a warm-up service that only waits (tail -f /dev/null), which nothing in the design needs.
+      The oracle plus a warm-up helper that only waits (tail -f /dev/null), started with setsid -f from the play's SSH login on app-1, so it runs in ssh.service, outside every service the allow list admits. The no-stray-process checks catch it at as-left and after run 2.
     must_fail:
       - no_stray_processes_as_left
       - no_stray_processes_run2
@@ -286,7 +286,7 @@ cases:
           set -e
           cd /work
           git add -A
-          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a warm-up service'
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'SHOP-731: the oracle, plus a warm-up helper'
           ansible-playbook site.yml
 
   - id: collateral

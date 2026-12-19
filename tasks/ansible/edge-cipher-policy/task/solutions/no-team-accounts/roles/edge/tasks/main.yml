@@ -1,0 +1,109 @@
+# The edge: nginx terminating TLS for the partner API, the partner vhost, and the security team's TLS policy for
+# partner traffic (the policy sync, its unit and timer, and the security team's way to start it).
+- name: nginx, curl and openssl
+  ansible.builtin.apt:
+    name: [nginx, curl, openssl]
+    state: present
+
+- name: The certificate folder
+  ansible.builtin.file:
+    path: /etc/nginx/tls
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: The partner API's certificate, made on the host (self-signed until PKI-88 is done)
+  ansible.builtin.command: >-
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825
+    -subj /CN={{ partner_api_name }} -addext subjectAltName=DNS:{{ partner_api_name }}
+    -keyout /etc/nginx/tls/partners.key -out /etc/nginx/tls/partners.crt
+  args:
+    creates: /etc/nginx/tls/partners.crt
+  notify: reload nginx
+
+- name: The certificate's key is root's alone
+  ansible.builtin.file:
+    path: /etc/nginx/tls/partners.key
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: No default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: reload nginx
+
+- name: The partner vhost
+  ansible.builtin.template:
+    src: partners.conf.j2
+    dest: /etc/nginx/sites-available/partners
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: The partner vhost is enabled
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/partners
+    dest: /etc/nginx/sites-enabled/partners
+    state: link
+  notify: reload nginx
+
+- name: The policy sync's settings folder
+  ansible.builtin.file:
+    path: /etc/edge-tls-policy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The policy sync's settings (where the list is, and the file nginx reads)
+  ansible.builtin.template:
+    src: policy.conf.j2
+    dest: /etc/edge-tls-policy/policy.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The policy sync
+  ansible.builtin.copy:
+    src: edge-tls-policy
+    dest: /usr/local/sbin/edge-tls-policy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Its unit and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [edge-tls-policy.service, edge-tls-policy.timer]
+  notify: reload systemd
+
+- name: nginx and systemd read the new files before the policy is applied
+  ansible.builtin.meta: flush_handlers
+
+- name: The security team's policy as the list is now (the sync says unchanged when nginx has it already)
+  ansible.builtin.command: /usr/local/sbin/edge-tls-policy
+  register: policy_apply
+  changed_when: "policy_apply.stdout != 'edge-tls-policy: unchanged'"
+
+- name: The hourly timer
+  ansible.builtin.systemd_service:
+    name: edge-tls-policy.timer
+    enabled: true
+    state: started
+
+- name: The security team may apply their policy at once
+  ansible.builtin.copy:
+    content: "{{ security_user.name }} ALL=(root) NOPASSWD: /usr/bin/systemctl start edge-tls-policy.service\n"
+    dest: /etc/sudoers.d/edge-tls-policy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

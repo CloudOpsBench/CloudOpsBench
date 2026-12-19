@@ -69,8 +69,8 @@ limit and the highest reasoning effort, and should be run that way.
 
 - The 30 tasks were selected on another machine (arm64): a task was kept when a model
   passed at most 2 of 4 attempts. Because of that selection, pass rates on this track are
-  low by construction, except on the twelve tasks changed since (below), and must not be
-  merged with the AWS track.
+  low by construction, except on the tasks whose selection results no longer carry over
+  (below), and must not be merged with the AWS track.
 - The tasks have not yet been validated on the benchmark's x86_64 runner. Each task's
   cases must be run there first: the reference fix and the other valid fixes must score 1,
   and every wrong fix must score 0.
@@ -99,6 +99,32 @@ limit and the highest reasoning effort, and should be run that way.
   where they could fail a correct fix. `customer-dedup`, `payout-confusable`,
   `shop-edge-upstreams` and `team-alert-rules` now also check that a new host has the team's
   accounts. The results the twelve tasks were selected on do not carry over.
+- Four more tasks were changed after selection, where a correct fix could fail, a wrong one could
+  pass or the ticket said less than its check. `shop-release-folders`: the release team's list on
+  rel-1 now holds a rebuild whose version carries build metadata, the form of version the grader
+  deploys, and the ticket has a section on how the work is checked. `shop-tomcat-recovery`: the
+  ticket has that section too; whatever a systemd service other than `ssh.service` runs is
+  allowed, logs are not compared, and the ticket says where a service's own files must sit.
+  `host-onboarding`: the ticket, the README and the zone template name the SOA record's own TTL
+  with its timers, the check reads all of them, and the ticket gives the 60 seconds the start of
+  the sync may take. The ticket also states that ns-1's answer that a name does not exist keeps a
+  TTL of 300 seconds on every record, and a new check reads that answer; a name the register does
+  not hold must get no record, an alias included. Before they judge, two probes wait up to 305
+  seconds for what a resolver was told before the fix to run out. Nothing new may run on the
+  resolvers: an address counts only when the resolver marks its answer as validated, and a
+  resolver must still hold after an onboarding what it answered before it. `site-event-forward`:
+  a service, timer, path or socket unit of the fix's own may have any name; its ticket and
+  starting state are unchanged. In all four the files that each package of the mirror brings were
+  measured on a seeded host where the fix is made (an app host, ns-1, the brokers) and are
+  admitted there (in the last two all but `/etc/default/locale`, which PAM reads at every SSH
+  login); in `host-onboarding` a fix may therefore put PowerDNS, the mirror's other authoritative
+  name server, in BIND's place. The results the first three were selected on do not carry over.
+- Eleven more tasks now check that a new host has the team's accounts: `catalog-stale-refresh`,
+  `customer-erasure`, `db-account-caps`, `dealer-api-access`, `edge-cipher-policy`,
+  `engineer-login-keys`, `partner-drop-shipper`, `replica-tz`, `shop-edge-cache`,
+  `shop-order-hangs` and `team-job-metrics`. The check changes no ticket and no starting state.
+  One pass that `shop-edge-cache` was selected on left those accounts out and does not carry
+  over.
 - A user's `known_hosts` files are left out of the comparison in every task. Ten tasks read them
   when they were selected.
 - Results are comparable only on the same mirror image. Record its digest with every result.

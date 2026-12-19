@@ -136,6 +136,12 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with
+  # the uids the team repository gives them.
+  deploy_run2:
+    check: {kind: user_ids, hosts: [fleet], name: deploy, uid: 1100, gid: 1100}
+    stage: run2
+
   procs:
     # sshd runs at up; the sync is a oneshot the scheduler starts, allowed while it runs. Nothing else should run on a
     # fleet host. sec-1 is another team's host and is not checked here.
@@ -163,6 +169,9 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: deploy_on_every_host_run2
+    probe: deploy_run2
+    title: deploy has an account on every host in [fleet], the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process the services do not run (as_left)

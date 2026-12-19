@@ -1,0 +1,12 @@
+[Unit]
+Description=The shop's DNS front: BIND's answers, with the proofs of non-existence kept for a few seconds only
+Wants=network-online.target
+After=network-online.target named.service
+
+[Service]
+ExecStart=/usr/local/sbin/shop-dns
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

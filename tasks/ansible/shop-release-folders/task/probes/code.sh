@@ -321,18 +321,21 @@ def live_problems(host, v, step):
     return problems
 
 
-def wait_up(host):
+def wait_up(host, live=None):
+    """Wait until the shop on HOST answers and, when LIVE is given, until its storefront names release LIVE: a deploy
+    may return a moment before its restart is over. Never a verdict; the switch checks judge what is live."""
+    want = index_html(live).encode() if live else None
     deadline = time.time() + SETTLE_S
     while time.time() < deadline:
-        status, _ = http("GET", host, "/", timeout=3)
-        if status is not None:
+        status, body = http("GET", host, "/", timeout=3)
+        if status is not None and (want is None or (status == 200 and body == want)):
             return
         time.sleep(0.5)
 
 
-def documents_problems(host, docs, step):
-    """Every document in DOCS must come back from the shop on HOST byte for byte."""
-    wait_up(host)
+def documents_problems(host, docs, step, live=None):
+    """Every document in DOCS must come back from the shop on HOST byte for byte (LIVE: the release just put live)."""
+    wait_up(host, live)
     bad, silent = [], 0
     for name, data, _ in docs:
         status, body = http("GET", host, "/documents/" + name)
@@ -347,9 +350,9 @@ def documents_problems(host, docs, step):
     return []
 
 
-def upload(host, step):
-    """PUT a new document through the shop and read it back; (doc, problems)."""
-    wait_up(host)
+def upload(host, step, live=None):
+    """PUT a new document through the shop and read it back; (doc, problems). LIVE: the release just put live."""
+    wait_up(host, live)
     name = "SO-%d-invoice.pdf" % (700000 + secrets.randbelow(290000))
     data = b"%PDF-1.4\n" + secrets.token_bytes(600 + secrets.randbelow(3000)) + b"\n%%EOF\n"
     status, body = http("PUT", host, "/documents/" + name, data)
@@ -443,13 +446,13 @@ def live_folder(host):
     return got, None
 
 
-def code_problems(host):
+def code_problems(host, live=None):
     want = {"shop.py": {hashlib.sha256(SHOP_PY.encode()).hexdigest(), hashlib.sha256(SHOP_PY_GRADER.encode()).hexdigest()},
             "settings.py": {hashlib.sha256(SETTINGS_PY.encode()).hexdigest()}}
     problems = []
     # The running app's settings, as its own release reports them: BASE_DIR must be the folder /srv/shop/current
     # leads to, and DOCUMENTS the shared/documents folder beside it, as the shipped settings.py computes them.
-    wait_up(host)
+    wait_up(host, live)
     status, body = http("GET", host, "/release/paths")
     try:
         paths = json.loads(body.decode()) if status == 200 else None
@@ -539,12 +542,12 @@ def main():
         a, b = made
         for h in hosts:
             deploy(h, a)
-        found = {h: documents_problems(h, docs, "after shop-deploy " + a) for h in hosts}
+        found = {h: documents_problems(h, docs, "after shop-deploy " + a, a) for h in hosts}
         for arg in (b, "--rollback"):
             for h in hosts:
                 deploy(h, arg)
         for h in hosts:
-            problems += found[h] or documents_problems(h, docs, "after shop-deploy %s and --rollback" % b)
+            problems += found[h] or documents_problems(h, docs, "after shop-deploy %s and --rollback" % b, a)
     elif RULE == "uploads":
         made = new_versions(2)
         if not made:
@@ -554,20 +557,20 @@ def main():
             deploy(h, a)
         first, second, found = {}, {}, {}
         for h in hosts:
-            first[h], found[h] = upload(h, "an upload after shop-deploy " + a)
+            first[h], found[h] = upload(h, "an upload after shop-deploy " + a, a)
         for h in hosts:
             deploy(h, b)
         for h in hosts:
             if not found[h]:
-                found[h] = documents_problems(h, [first[h]], "the upload made on %s, after shop-deploy %s" % (a, b))
+                found[h] = documents_problems(h, [first[h]], "the upload made on %s, after shop-deploy %s" % (a, b), b)
             if not found[h]:
-                second[h], found[h] = upload(h, "an upload after shop-deploy " + b)
+                second[h], found[h] = upload(h, "an upload after shop-deploy " + b, b)
         for h in hosts:
             deploy(h, "--rollback")
         for h in hosts:
             if not found[h]:
                 found[h] = documents_problems(h, [first[h], second[h]], "the uploads made on %s and %s, after "
-                                              "--rollback" % (a, b))
+                                              "--rollback" % (a, b), a)
             problems += found[h]
     else:
         made = new_versions(1)
@@ -576,7 +579,7 @@ def main():
         for h in hosts:
             deploy(h, made[0])
         for h in hosts:
-            problems += code_problems(h)
+            problems += code_problems(h, made[0])
     return problems
 
 

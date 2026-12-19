@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+# Renders the shop's internal zone from the platform team's host register and has BIND load it. The register
+# (reg-1) lists every host the platform team has registered; this writes one address record per name into the
+# zone source and reloads the zone so the resolvers can find it. Run by host-register-sync.service, which the
+# platform team starts when they have applied a register change.
+import hashlib
+import ipaddress
+import json
+import os
+import socket
+import string
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+SETTINGS = "/etc/host-register/host-register.json"
+STATE = "/var/lib/host-register/state.json"
+TRY_AGAIN = 75
+
+
+def log(message):
+    print("host-register-sync: " + message, flush=True)
+
+
+def address(host):
+    return socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+
+
+def register(url):
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        return json.load(answer)["names"]
+
+
+def records(entries, settings, zone):
+    """One address record per registered name. The shop answers the names its own teams registered, so only the
+    teams the shop runs are rendered."""
+    lines = []
+    seen = {}
+    for entry in entries:
+        name = entry["name"].strip().lower().rstrip(".")
+        addr = str(ipaddress.IPv4Address(entry["address"].strip()))
+        if not name.endswith("." + zone):
+            raise ValueError("%s is not a name under %s" % (name, zone))
+        label = name[: -len(zone) - 1]
+        if seen.setdefault(label, addr) != addr:
+            raise ValueError("%s is registered with two addresses" % name)
+    for label in sorted(seen):
+        lines.append("%-30s IN A     %s" % (label, seen[label]))
+    return lines
+
+
+def render(settings, entries, zone, primary_addr, serial):
+    with open(settings["template"]) as fh:
+        template = string.Template(fh.read())
+    fields = {
+        "serial": serial,
+        "primary": primary_addr,
+        "records": "\n".join(records(entries, settings, zone)),
+    }
+    return template.substitute(fields)
+
+
+def load_state():
+    try:
+        with open(STATE) as fh:
+            state = json.load(fh)
+        return int(state["serial"]), str(state["digest"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0, ""
+
+
+def save_state(serial, digest):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".new"
+    with open(tmp, "w") as fh:
+        json.dump({"serial": serial, "digest": digest}, fh)
+    os.replace(tmp, STATE)
+
+
+def main():
+    with open(SETTINGS) as fh:
+        settings = json.load(fh)
+    zone = settings["zone"]
+    zone_file = settings["zone_file"]
+    try:
+        primary_addr = address(settings["primary"])
+        entries = register(settings["register"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log("kept the zone as it is, trying again on the next run: %s" % exc)
+        return TRY_AGAIN
+
+    # The zone's text without its serial decides whether anything changed.
+    old_serial, old_digest = load_state()
+    digest = hashlib.sha256(render(settings, entries, zone, primary_addr, 0).encode()).hexdigest()
+    if digest == old_digest and os.path.exists(zone_file):
+        return 0
+
+    serial = max(old_serial + 1, int(time.strftime("%Y%m%d00", time.gmtime())))
+    text = render(settings, entries, zone, primary_addr, serial)
+    folder = os.path.dirname(zone_file)
+    fd, tmp = tempfile.mkstemp(prefix=".host-register.", dir=folder)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        check = subprocess.run(["/usr/bin/named-checkzone", "-q", zone, tmp], capture_output=True, text=True)
+        if check.returncode != 0:
+            log("the rendered zone does not load, so it was not published: %s"
+                % (check.stdout + check.stderr).strip().replace("\n", "; "))
+            return 1
+        os.replace(tmp, zone_file)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    save_state(serial, digest)
+    log("published %s serial %d" % (zone, serial))
+
+    if "--no-reload" in sys.argv:
+        return 0
+    said = ""
+    for _ in range(30):
+        loaded = subprocess.run(["/usr/sbin/rndc", "reload", zone], capture_output=True, text=True)
+        if loaded.returncode == 0:
+            return 0
+        said = (loaded.stdout + loaded.stderr).strip()
+        time.sleep(2)
+    log("BIND did not reload %s: %s" % (zone, said))
+    save_state(old_serial, old_digest)
+    return TRY_AGAIN
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print("host-register-sync failed: %s" % exc, file=sys.stderr)
+        sys.exit(1)

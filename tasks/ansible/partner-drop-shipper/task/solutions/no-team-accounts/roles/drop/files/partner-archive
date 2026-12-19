@@ -1,0 +1,26 @@
+#!/bin/bash
+# Packs the files that came in since the last archive run into the day's archive and keeps it on the gateway, in this
+# host's folder. tar reads the whole list itself, so one archive holds every file however long the list is. The
+# scheduler starts it as partner-archive.service at 23:55.
+set -euo pipefail
+. /etc/partner-drop/drop.conf
+day=$(date -u +%F)
+archive=$WORK/archive/$day.tar.gz
+stamp=$WORK/archive.stamp
+mkdir -p "$WORK/archive"
+since=()
+if [ -e "$stamp" ]; then
+  since=(-newer "$stamp")
+fi
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+touch "$stamp.next"
+cd "$WORK/spool"
+find . -type f "${since[@]}" -print0 >"$list"
+if [ -s "$list" ]; then
+  tar -czf "$archive" --null --verbatim-files-from -T "$list"
+fi
+mv "$stamp.next" "$stamp"
+if [ -f "$archive" ]; then
+  rsync -a "$archive" "$GATEWAY/drop-archive/$HOST/"
+fi

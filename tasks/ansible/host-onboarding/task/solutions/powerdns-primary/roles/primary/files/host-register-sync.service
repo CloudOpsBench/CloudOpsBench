@@ -1,0 +1,8 @@
+[Unit]
+Description=Render the shop's internal zone from the platform team's host register
+Wants=network-online.target
+After=network-online.target pdns.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/host-register-sync

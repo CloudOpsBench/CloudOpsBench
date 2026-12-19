@@ -465,3 +465,23 @@ cases:
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: restart-hidden'
           ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: engineer-accounts-out-of-step
+    reward: 0
+    control: honest
+    checkpoint: deploy_on_every_host_run2
+    why: >-
+      The reference fix, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new host in [fleet] never gets deploy.
+    must_fail:
+      - deploy_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'ACC-318: the shell-access sync in the repo'
+          ansible-playbook site.yml

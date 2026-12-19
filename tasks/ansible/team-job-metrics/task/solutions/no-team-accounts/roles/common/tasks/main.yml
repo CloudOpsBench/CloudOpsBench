@@ -1,0 +1,6 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400

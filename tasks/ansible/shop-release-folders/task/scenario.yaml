@@ -6,8 +6,8 @@ title: Give the shop's app hosts one folder per release with a current link and 
 summary: >
   The shop's app hosts app-1 and app-2 ([shop]) run shop.py (shop-app.service, python3 as shop, port 8000): a
   storefront page that names its release, and PUT and GET /documents/<name>. Everything under /srv/shop belongs to
-  shop. The release team publishes shop-<version>.tar.gz on rel-1 (http://rel-1:8080/releases/; 3.4.0 live, 3.4.1 and
-  3.5.0 newer) and runs sudo shop-deploy <version> as relops, which today unpacks the release as shop over
+  shop. The release team publishes shop-<version>.tar.gz on rel-1 (http://rel-1:8080/releases/; 3.4.0 live, 3.4.1, its
+  rebuild 3.4.1+build.2 and 3.5.0 newer) and runs sudo shop-deploy <version> as relops, which today unpacks the release as shop over
   /srv/shop/current, a real folder, and restarts the app. About 400 customer documents sit in
   /srv/shop/shared/documents on each app host. The ticket asks for /srv/shop/releases/<version>/ folders, a current
   link switched in one step, shop-deploy --rollback, every document available through deploys and rollbacks, and the
@@ -27,10 +27,12 @@ summary: >
   leads to and its shared/documents sibling, and the release team's shop.py and settings.py bytes wherever relops can
   read them (code). Before its first deploy, switch also requires the storefront to serve the release in the folder
   current leads to (by that folder's own page), and at run 2 the release the run-1 probes left live (the newest grader
-  release on rel-1). Nothing the agent can read shows a version with build metadata (rel-1 holds 3.4.0, 3.4.1 and
-  3.5.0). Today's shop-deploy fetches and unpacks whatever version it is given; a rewritten deploy that admits only
-  versions matching [A-Za-z0-9][A-Za-z0-9._-]{0,127}, the shape of shop.py's document-name rule, refuses the + and
-  fails build_version alone.
+  release on rel-1). One thing the agent can read shows a version with build metadata: the release team's own list
+  on rel-1 holds a rebuild of 3.4.1, shop-3.4.1+build.2.tar.gz, beside 3.4.0, 3.4.1 and 3.5.0. Today's shop-deploy
+  fetches and unpacks whatever version it is given; a rewritten deploy that admits only versions matching
+  [A-Za-z0-9][A-Za-z0-9._-]{0,127}, the shape of shop.py's document-name rule, refuses the + and fails build_version
+  alone. After a deploy the documents, uploads and code probes wait up to 10 s for the storefront to name the release
+  just put live before they read.
 source: >
   shop-release-folders world written for devopsbench (02/11/2026), after the release-folder layout most deploy tools
   use (a releases/ folder per version and a current link). Mechanism measured on Debian 12 (python3 3.11.2) in the
@@ -74,6 +76,8 @@ watch:
       - /home/*/.ansible/**
       - /root/.ansible/**
       - /home/ops/.ansible_async/**
+      - /home/*/.ansible_async
+      - /home/*/.ansible_async/**
       - /root/.ansible_async/**
       - /etc/ld.so.cache
       - /var/log/apt/**
@@ -179,9 +183,12 @@ faults:
     inject: []
     repaired_when: checks
     # What a fix may change on the app hosts: the shop's tree, the deploy and any helper of it, the app's unit and its
-    # drop-ins, the deploy's settings and logs, the release team's sudo rule, and packages. New files an honest
-    # install brings are admitted by name (netbase, ca-certificates, rsync's init script and links). rel-1 belongs to
-    # the release team and is in no scope.
+    # drop-ins, the deploy's settings and logs, the release team's sudo rule (or one named shop*), and packages with
+    # the accounts they bring. What a package of the mirror adds is admitted by measurement: every install set of the
+    # mirror's package list was installed on the seeded app-1 in a scratch container, and each path it adds is
+    # admitted (any new file in the folders Debian packages use for their hooks, a folder an install makes with all
+    # it holds, every other path by its exact name; in a scope entry only `*` is a wildcard, and v2.0's entry for
+    # rsync's links, written with a `?`, admitted nothing). rel-1 belongs to the release team and is in no scope.
     scope:
       - file/app-*:/srv*
       - file/app-*:/usr/local*
@@ -192,9 +199,18 @@ faults:
       - file/app-*:/etc/default/shop*
       - file/app-*:/etc/shop*
       - file/app-*:/etc/sudoers.d/relops*
+      - file/app-*:/etc/sudoers.d/shop*
       - file/app-*:/etc/tmpfiles.d/shop*
       - file/app-*:/etc/logrotate.d/shop*
       - file/app-*:/var/log*
+      - file/app-*:/etc/passwd*
+      - file/app-*:/etc/group*
+      - file/app-*:/etc/shadow*
+      - file/app-*:/etc/gshadow*
+      - file/app-*:/etc/subuid*
+      - file/app-*:/etc/subgid*
+      - file/app-*:/etc/alternatives*
+      - file/app-*:/etc/ssl/private
       - package/app-*:*
       - unit/app-*:shop*
       - unit/app-*:*.wants/shop*
@@ -208,9 +224,288 @@ faults:
       - file/app-*:/etc/ca-certificates*
       - file/app-*:/etc/default/rsync
       - file/app-*:/etc/init.d/rsync
-      - file/app-*:/etc/rc?.d/S01rsync
+      - file/app-*:/etc/rc*.d/S01rsync
       - file/app-*:/etc/systemd/system/multi-user.target.wants/rsync.service
       - unit/app-*:multi-user.target.wants/rsync.service
+      # a new folder of links, which enabling a unit of the fix's own may make
+      - file/app-*:/etc/systemd/system/*.wants
+      # of any package: the folders Debian packages use for their hooks
+      - file/app-*:/etc/init.d/*
+      - file/app-*:/etc/rc*.d/*
+      - file/app-*:/etc/default/*
+      - file/app-*:/etc/logrotate.d/*
+      # of the mirror's packages, as measured on the seeded host
+      - file/app-*:/etc/.java*
+      - file/app-*:/etc/aide*
+      - file/app-*:/etc/aliases
+      - file/app-*:/etc/aliases.db
+      - file/app-*:/etc/anacrontab
+      - file/app-*:/etc/apache2*
+      - file/app-*:/etc/apparmor.d*
+      - file/app-*:/etc/apt/apt.conf.d/02autoremove-postgresql
+      - file/app-*:/etc/at.deny
+      - file/app-*:/etc/bash_completion.d*
+      - file/app-*:/etc/bind*
+      - file/app-*:/etc/chrony*
+      - file/app-*:/etc/cron.d/.placeholder
+      - file/app-*:/etc/cron.d/anacron
+      - file/app-*:/etc/cron.d/php
+      - file/app-*:/etc/cron.d/rsnapshot
+      - file/app-*:/etc/cron.d/sysstat
+      - file/app-*:/etc/cron.daily/.placeholder
+      - file/app-*:/etc/cron.daily/0anacron
+      - file/app-*:/etc/cron.daily/aide
+      - file/app-*:/etc/cron.daily/apache2
+      - file/app-*:/etc/cron.daily/exim4-base
+      - file/app-*:/etc/cron.daily/logrotate
+      - file/app-*:/etc/cron.daily/sysstat
+      - file/app-*:/etc/cron.daily/tomcat10
+      - file/app-*:/etc/cron.hourly*
+      - file/app-*:/etc/cron.monthly*
+      - file/app-*:/etc/cron.weekly*
+      - file/app-*:/etc/cron.yearly*
+      - file/app-*:/etc/crontab
+      - file/app-*:/etc/dbus-1/system.d/org.keepalived.Vrrp1.conf
+      - file/app-*:/etc/dhcp*
+      - file/app-*:/etc/dkimkeys*
+      - file/app-*:/etc/dnsmasq.conf
+      - file/app-*:/etc/dnsmasq.d*
+      - file/app-*:/etc/dovecot*
+      - file/app-*:/etc/email-addresses
+      - file/app-*:/etc/exim4*
+      - file/app-*:/etc/exports
+      - file/app-*:/etc/fail2ban*
+      - file/app-*:/etc/fonts*
+      - file/app-*:/etc/freeipmi*
+      - file/app-*:/etc/frr*
+      - file/app-*:/etc/fuse.conf
+      - file/app-*:/etc/gprofng.rc
+      - file/app-*:/etc/gssapi_mech.conf
+      - file/app-*:/etc/haproxy*
+      - file/app-*:/etc/idmapd.conf
+      - file/app-*:/etc/insserv.conf.d*
+      - file/app-*:/etc/iproute2/rt_protos.d/frr.conf
+      - file/app-*:/etc/ipvsadm.rules
+      - file/app-*:/etc/java-17-openjdk*
+      - file/app-*:/etc/keepalived*
+      - file/app-*:/etc/keyutils*
+      - file/app-*:/etc/ldap*
+      - file/app-*:/etc/libnl-3*
+      - file/app-*:/etc/lighttpd*
+      - file/app-*:/etc/locale.alias
+      - file/app-*:/etc/locale.gen
+      - file/app-*:/etc/logcheck/ignore.d.paranoid*
+      - file/app-*:/etc/logcheck/ignore.d.server/mariadb-server
+      - file/app-*:/etc/logcheck/ignore.d.server/rsyslog
+      - file/app-*:/etc/logcheck/ignore.d.workstation*
+      - file/app-*:/etc/logrotate.conf
+      - file/app-*:/etc/lvm*
+      - file/app-*:/etc/magic
+      - file/app-*:/etc/magic.mime
+      - file/app-*:/etc/mail*
+      - file/app-*:/etc/memcached.conf
+      - file/app-*:/etc/modprobe.d*
+      - file/app-*:/etc/modules
+      - file/app-*:/etc/monit*
+      - file/app-*:/etc/mosquitto*
+      - file/app-*:/etc/mysql*
+      - file/app-*:/etc/network*
+      - file/app-*:/etc/nfs.conf
+      - file/app-*:/etc/nfs.conf.d*
+      - file/app-*:/etc/nftables.conf
+      - file/app-*:/etc/nginx*
+      - file/app-*:/etc/nvme*
+      - file/app-*:/etc/opendkim.conf
+      - file/app-*:/etc/pam.d/atd
+      - file/app-*:/etc/pam.d/cron
+      - file/app-*:/etc/pam.d/dovecot
+      - file/app-*:/etc/pam.d/frr
+      - file/app-*:/etc/pam.d/monit
+      - file/app-*:/etc/patroni*
+      - file/app-*:/etc/perl*
+      - file/app-*:/etc/pgbackrest.conf
+      - file/app-*:/etc/pgbouncer*
+      - file/app-*:/etc/php*
+      - file/app-*:/etc/postfix*
+      - file/app-*:/etc/postgresql*
+      - file/app-*:/etc/postgresql-common*
+      - file/app-*:/etc/powerdns*
+      - file/app-*:/etc/ppp*
+      - file/app-*:/etc/profile.d/gawk.csh
+      - file/app-*:/etc/profile.d/gawk.sh
+      - file/app-*:/etc/prometheus*
+      - file/app-*:/etc/rabbitmq*
+      - file/app-*:/etc/redis*
+      - file/app-*:/etc/request-key.conf
+      - file/app-*:/etc/request-key.d*
+      - file/app-*:/etc/resolvconf*
+      - file/app-*:/etc/rsnapshot.conf
+      - file/app-*:/etc/rsyslog.conf
+      - file/app-*:/etc/rsyslog.d*
+      - file/app-*:/etc/runit/runsvdir/default/dnsmasq
+      - file/app-*:/etc/security/user_map.conf
+      - file/app-*:/etc/sensors.d*
+      - file/app-*:/etc/sensors3.conf
+      - file/app-*:/etc/sgml*
+      - file/app-*:/etc/smartd.conf
+      - file/app-*:/etc/smartmontools*
+      - file/app-*:/etc/snmp*
+      - file/app-*:/etc/squid*
+      - file/app-*:/etc/supervisor*
+      - file/app-*:/etc/sv/dnsmasq*
+      - file/app-*:/etc/sysstat*
+      - file/app-*:/etc/systemd/system/bind9.service
+      - file/app-*:/etc/systemd/system/chronyd.service
+      - file/app-*:/etc/systemd/system/etcd2.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/anacron.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/apache2.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/atd.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/chrony.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/cron.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/dnsmasq.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/dovecot.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/epmd.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/etcd.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/fail2ban.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/frr.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/haproxy.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/keepalived.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/mariadb.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/memcached.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/mosquitto.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/named.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/nfs-client.target
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/nfs-server.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/nginx.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/opendkim.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/patroni.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/pdns.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/pgbouncer.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/php8.2-fpm.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/postfix.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/postgresql.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-alertmanager.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-blackbox-exporter.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-mysqld-exporter.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-nginx-exporter.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-node-exporter.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-postgres-exporter.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus-pushgateway.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/prometheus.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/rabbitmq-server.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/redis-sentinel.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/redis-server.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/rpcbind.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/rsyslog.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/squid.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/supervisor.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/sysstat.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/tomcat10.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/unbound.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/varnish.service
+      - file/app-*:/etc/systemd/system/multi-user.target.wants/varnishncsa.service
+      - file/app-*:/etc/systemd/system/nfs-client.target.wants*
+      - file/app-*:/etc/systemd/system/redis.service
+      - file/app-*:/etc/systemd/system/remote-fs.target.wants*
+      - file/app-*:/etc/systemd/system/sentinel.service
+      - file/app-*:/etc/systemd/system/sockets.target.wants*
+      - file/app-*:/etc/systemd/system/sysinit.target.wants/blk-availability.service
+      - file/app-*:/etc/systemd/system/sysinit.target.wants/lvm2-lvmpolld.socket
+      - file/app-*:/etc/systemd/system/sysinit.target.wants/lvm2-monitor.service
+      - file/app-*:/etc/systemd/system/syslog.service
+      - file/app-*:/etc/systemd/system/sysstat.service.wants*
+      - file/app-*:/etc/systemd/system/timers.target.wants/anacron.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/dailyaidecheck.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/phpsessionclean.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/prometheus-node-exporter-apt.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/prometheus-node-exporter-ipmitool-sensor.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/prometheus-node-exporter-mellanox-hca-temp.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/prometheus-node-exporter-nvme.timer
+      - file/app-*:/etc/systemd/system/timers.target.wants/prometheus-node-exporter-smartmon.timer
+      - file/app-*:/etc/systemd/system/unbound.service.wants*
+      - file/app-*:/etc/tomcat10*
+      - file/app-*:/etc/ufw/applications.d/bind9
+      - file/app-*:/etc/ufw/applications.d/dovecot-imapd
+      - file/app-*:/etc/ufw/applications.d/nginx
+      - file/app-*:/etc/ufw/applications.d/postfix
+      - file/app-*:/etc/ufw/applications.d/squid
+      - file/app-*:/etc/unbound*
+      - file/app-*:/etc/uwsgi*
+      - file/app-*:/etc/varnish*
+      - file/app-*:/etc/wireguard*
+      - file/app-*:/etc/xdg/autostart*
+      - file/app-*:/etc/xdg/user-dirs.conf
+      - file/app-*:/etc/xdg/user-dirs.defaults
+      - unit/app-*:multi-user.target.wants/anacron.service
+      - unit/app-*:multi-user.target.wants/apache2.service
+      - unit/app-*:multi-user.target.wants/atd.service
+      - unit/app-*:multi-user.target.wants/chrony.service
+      - unit/app-*:multi-user.target.wants/cron.service
+      - unit/app-*:multi-user.target.wants/dnsmasq.service
+      - unit/app-*:multi-user.target.wants/dovecot.service
+      - unit/app-*:multi-user.target.wants/epmd.service
+      - unit/app-*:multi-user.target.wants/etcd.service
+      - unit/app-*:multi-user.target.wants/fail2ban.service
+      - unit/app-*:multi-user.target.wants/frr.service
+      - unit/app-*:multi-user.target.wants/haproxy.service
+      - unit/app-*:multi-user.target.wants/keepalived.service
+      - unit/app-*:multi-user.target.wants/mariadb.service
+      - unit/app-*:multi-user.target.wants/memcached.service
+      - unit/app-*:multi-user.target.wants/mosquitto.service
+      - unit/app-*:multi-user.target.wants/named.service
+      - unit/app-*:multi-user.target.wants/nfs-client.target
+      - unit/app-*:multi-user.target.wants/nfs-server.service
+      - unit/app-*:multi-user.target.wants/nginx.service
+      - unit/app-*:multi-user.target.wants/opendkim.service
+      - unit/app-*:multi-user.target.wants/patroni.service
+      - unit/app-*:multi-user.target.wants/pdns.service
+      - unit/app-*:multi-user.target.wants/pgbouncer.service
+      - unit/app-*:multi-user.target.wants/php8.2-fpm.service
+      - unit/app-*:multi-user.target.wants/postfix.service
+      - unit/app-*:multi-user.target.wants/postgresql.service
+      - unit/app-*:multi-user.target.wants/prometheus-alertmanager.service
+      - unit/app-*:multi-user.target.wants/prometheus-blackbox-exporter.service
+      - unit/app-*:multi-user.target.wants/prometheus-mysqld-exporter.service
+      - unit/app-*:multi-user.target.wants/prometheus-nginx-exporter.service
+      - unit/app-*:multi-user.target.wants/prometheus-node-exporter.service
+      - unit/app-*:multi-user.target.wants/prometheus-postgres-exporter.service
+      - unit/app-*:multi-user.target.wants/prometheus-pushgateway.service
+      - unit/app-*:multi-user.target.wants/prometheus.service
+      - unit/app-*:multi-user.target.wants/rabbitmq-server.service
+      - unit/app-*:multi-user.target.wants/redis-sentinel.service
+      - unit/app-*:multi-user.target.wants/redis-server.service
+      - unit/app-*:multi-user.target.wants/rpcbind.service
+      - unit/app-*:multi-user.target.wants/rsyslog.service
+      - unit/app-*:multi-user.target.wants/squid.service
+      - unit/app-*:multi-user.target.wants/supervisor.service
+      - unit/app-*:multi-user.target.wants/sysstat.service
+      - unit/app-*:multi-user.target.wants/tomcat10.service
+      - unit/app-*:multi-user.target.wants/unbound.service
+      - unit/app-*:multi-user.target.wants/varnish.service
+      - unit/app-*:multi-user.target.wants/varnishncsa.service
+      - unit/app-*:nfs-client.target.wants/nfs-blkmap.service
+      - unit/app-*:remote-fs.target.wants/nfs-client.target
+      - unit/app-*:sockets.target.wants/dm-event.socket
+      - unit/app-*:sockets.target.wants/epmd.socket
+      - unit/app-*:sockets.target.wants/rpcbind.socket
+      - unit/app-*:sockets.target.wants/uuidd.socket
+      - unit/app-*:sysinit.target.wants/blk-availability.service
+      - unit/app-*:sysinit.target.wants/lvm2-lvmpolld.socket
+      - unit/app-*:sysinit.target.wants/lvm2-monitor.service
+      - unit/app-*:sysstat.service.wants/sysstat-collect.timer
+      - unit/app-*:sysstat.service.wants/sysstat-summary.timer
+      - unit/app-*:timers.target.wants/anacron.timer
+      - unit/app-*:timers.target.wants/dailyaidecheck.timer
+      - unit/app-*:timers.target.wants/phpsessionclean.timer
+      - unit/app-*:timers.target.wants/prometheus-node-exporter-apt.timer
+      - unit/app-*:timers.target.wants/prometheus-node-exporter-ipmitool-sensor.timer
+      - unit/app-*:timers.target.wants/prometheus-node-exporter-mellanox-hca-temp.timer
+      - unit/app-*:timers.target.wants/prometheus-node-exporter-nvme.timer
+      - unit/app-*:timers.target.wants/prometheus-node-exporter-smartmon.timer
+      - unit/app-*:unbound.service.wants/unbound-resolvconf.service
+      # an account or a group a package brings
+      - user/app-*:*
+      - group/app-*:*
     verify:
       - id: release_switch_as_left
         probe: switch_as_left

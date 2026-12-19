@@ -1,0 +1,6 @@
+shop_zone: shop.test
+primary_name: ns-1
+zone_file: /var/lib/bind/db.shop.test
+key_directory: /var/lib/bind/keys
+dnssec_database: /var/lib/powerdns/shop-dnssec.sqlite3
+host_register_url: http://reg-1:8080/names.json

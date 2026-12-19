@@ -1,0 +1,18 @@
+# Base packages, the team's own accounts and the job scheduler's login on every application host.
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The job scheduler's account
+  ansible.builtin.user:
+    name: "{{ scheduler_user.name }}"
+    uid: "{{ scheduler_user.uid }}"
+    shell: /bin/bash
+
+- name: The job scheduler's key
+  ansible.posix.authorized_key:
+    user: "{{ scheduler_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/jobs.pub') }}"

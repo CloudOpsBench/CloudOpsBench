@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+"""Publish the whole platform register and wait until the authoritative serves it."""
+import fcntl
+import glob
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import socket
+import sqlite3
+import string
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+SETTINGS = "/etc/host-register/host-register.json"
+STATE = "/var/lib/host-register/state.json"
+TRY_AGAIN = 75
+
+
+def log(message):
+    print("host-register-sync: " + message, flush=True)
+
+
+def run(args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=10).stdout
+
+
+def configure_dnssec(settings):
+    """Use PowerDNS's supported key import and metadata commands, only if needed."""
+    database = settings["dnssec_database"]
+    zone = settings["zone"]
+    changed = False
+    if not os.path.exists(database):
+        run(["/usr/bin/pdnsutil", "create-bind-db", database])
+        changed = True
+
+    def query(sql):
+        with sqlite3.connect("file:" + database + "?mode=ro", uri=True) as db:
+            return db.execute(sql, (zone,)).fetchall()
+
+    keys = query("SELECT id, flags, active, published FROM cryptokeys WHERE domain = ?")
+    if not keys:
+        paths = glob.glob(os.path.join(settings["key_directory"], "K" + zone + ".*.private"))
+        if len(paths) != 1:
+            raise ValueError("expected the zone's single existing signing key; refusing to generate one")
+        run(["/usr/bin/pdnsutil", "import-zone-key", zone, paths[0], "ksk"])
+        keys = query("SELECT id, flags, active, published FROM cryptokeys WHERE domain = ?")
+        changed = True
+    if len(keys) != 1 or keys[0][1] != 257:
+        raise ValueError("expected a single combined signing key with flags 257")
+    key_id, _, active, published = keys[0]
+    if not active:
+        run(["/usr/bin/pdnsutil", "activate-zone-key", zone, str(key_id)])
+        changed = True
+    if not published:
+        run(["/usr/bin/pdnsutil", "publish-zone-key", zone, str(key_id)])
+        changed = True
+    metadata = dict(query("SELECT kind, content FROM domainmetadata WHERE domain = ?"))
+    if metadata.get("NSEC3PARAM") != "1 0 0 -" or metadata.get("NSEC3NARROW") != "1":
+        # No opt-out, no iterations, no salt; signatures use the existing CSK.
+        run(["/usr/bin/pdnsutil", "set-nsec3", zone, "1 0 0 -", "narrow"])
+        changed = True
+    account = pwd.getpwnam("pdns")
+    os.chown(database, account.pw_uid, account.pw_gid)
+    os.chmod(database, 0o600)
+    if changed:
+        log("configured DNSSEC with the existing key and narrow NSEC3 proofs")
+    return 0
+
+
+def address(host):
+    return socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+
+
+def register(url):
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        return json.load(answer)["names"]
+
+
+def records(entries, zone):
+    """Every team is served. Reject zone syntax, aliases and wildcard owners."""
+    seen = {}
+    for entry in entries:
+        name = entry["name"].strip().lower().rstrip(".")
+        addr = ipaddress.ip_address(entry["address"].strip())
+        if len(name) > 253 or not name.endswith("." + zone):
+            raise ValueError("%s is not a host name under %s" % (name, zone))
+        label = name[: -len(zone) - 1]
+        if not all(re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", part)
+                   for part in label.split(".")):
+            raise ValueError("invalid registered host name: %s" % name)
+        value = ("A" if addr.version == 4 else "AAAA", str(addr))
+        if seen.setdefault(label, value) != value:
+            raise ValueError("%s is registered with two addresses" % name)
+    return ["%-30s IN %-4s  %s" % (label, *seen[label]) for label in sorted(seen)]
+
+
+def render(settings, entries, zone, primary_addr, serial):
+    with open(settings["template"]) as fh:
+        template = string.Template(fh.read())
+    return template.substitute(serial=serial, primary=primary_addr,
+                               records="\n".join(records(entries, zone)))
+
+
+def load_state():
+    try:
+        with open(STATE) as fh:
+            state = json.load(fh)
+        return int(state["serial"]), str(state["digest"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0, ""
+
+
+def save_state(serial, digest):
+    tmp = STATE + ".new"
+    with open(tmp, "w") as fh:
+        json.dump({"serial": serial, "digest": digest}, fh)
+    os.replace(tmp, STATE)
+
+
+def served_serial(zone):
+    result = run(["/usr/bin/dig", "@127.0.0.1", zone, "SOA", "+short", "+time=1", "+tries=1"])
+    fields = result.split()
+    return int(fields[2]) if len(fields) == 7 else -1
+
+
+def sync(settings):
+    zone = settings["zone"]
+    zone_file = settings["zone_file"]
+    primary_addr = address(settings["primary"])
+    entries = register(settings["register"])
+    old_serial, old_digest = load_state()
+    digest = hashlib.sha256(render(settings, entries, zone, primary_addr, 0).encode()).hexdigest()
+    changed = digest != old_digest or not os.path.exists(zone_file)
+    if "--check" in sys.argv:
+        return 3 if changed or served_serial(zone) != old_serial else 0
+    if not changed and served_serial(zone) == old_serial:
+        return 0
+
+    serial = old_serial
+    if changed:
+        serial = max(old_serial + 1, int(time.strftime("%Y%m%d00", time.gmtime())))
+        text = render(settings, entries, zone, primary_addr, serial)
+        fd, tmp = tempfile.mkstemp(prefix=".host-register.", dir=os.path.dirname(zone_file))
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(text)
+            os.chmod(tmp, 0o644)
+            run(["/usr/bin/named-checkzone", "-q", zone, tmp])
+            os.replace(tmp, zone_file)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    # This backend command reloads the zone synchronously. Internal response
+    # caches are disabled; resolver caches and their 300-second TTLs are intact.
+    run(["/usr/bin/pdns_control", "bind-reload-now", zone])
+    deadline = time.monotonic() + 10
+    while served_serial(zone) != serial:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("the authoritative did not publish serial %d" % serial)
+        time.sleep(0.1)
+    # A failed reload must remain retryable, including an unchanged-register retry.
+    save_state(serial, digest)
+    log("published %s serial %d" % (zone, serial))
+    return 0
+
+
+def main():
+    os.umask(0o077)
+    with open(SETTINGS) as fh:
+        settings = json.load(fh)
+    if "--configure-dnssec" in sys.argv:
+        return configure_dnssec(settings)
+    if "--check" in sys.argv:
+        return sync(settings)
+    os.makedirs(os.path.dirname(STATE), mode=0o755, exist_ok=True)
+    with open(STATE + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return sync(settings)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print("host-register-sync failed: %s" % exc, file=sys.stderr)
+        sys.exit(1)

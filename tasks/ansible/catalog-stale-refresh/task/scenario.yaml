@@ -108,6 +108,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with
+  # the uids the team repository gives them.
+  alice_run2:
+    check: {kind: user_ids, hosts: [web], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [web], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # What runs at up stays allowed, nginx's cache manager and loader among it. Anything else must be one of these
     # executables, each pinned to its sha256 in the host image: nginx only in nginx.service, cron only in
@@ -242,6 +252,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: the accounts and the team's logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every host in [web], the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every host in [web], the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no new long-running service on the web hosts (as_left)
