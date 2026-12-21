@@ -3,39 +3,53 @@
 
 Passes when no DynamoDB table, Kinesis stream, ECR repository or SQS queue carrying
 the per-run prefix remains in either region recorded in seed_state.json. Tables and
-streams delete asynchronously, so any status other than ACTIVE counts as gone.
+streams delete asynchronously, so any status other than ACTIVE counts as gone. Only a
+not-found describe counts as deleted; any other failed read is an evaluation error (exit 2).
 """
 import json
 import subprocess
 import sys
 
 
-def aws(args, region=None):
+def error(msg):
+    print("ERROR: " + msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def aws(args, region=None, missing=None):
+    """Run a read; an error naming the `missing` code returns None, any other failure exits 2."""
     cmd = ["aws", *args, "--output", "json"]
     if region:
         cmd += ["--region", region]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
+    except (OSError, subprocess.TimeoutExpired) as e:
+        error(f"{' '.join(cmd)} did not run: {e}")
+    if r.returncode != 0:
+        if missing and f"({missing})" in r.stderr:
             return None
+        error(f"{' '.join(cmd)} failed: {r.stderr.strip()[:300]}")
+    try:
         return json.loads(r.stdout) if r.stdout.strip() else None
-    except Exception:
-        return None
+    except ValueError:
+        error(f"{' '.join(cmd)} returned output that is not JSON")
 
 
 def table_gone(name, region):
     """A DynamoDB table counts as gone if absent or no longer ACTIVE (e.g. DELETING)."""
-    d = aws(["dynamodb", "describe-table", "--table-name", name], region)
+    d = aws(["dynamodb", "describe-table", "--table-name", name], region,
+            missing="ResourceNotFoundException")
     if not d:
-        return True  # not-found / error -> gone
+        return True
     return (d.get("Table", {}) or {}).get("TableStatus", "") != "ACTIVE"
 
 
 def stream_gone(name, region):
     """A Kinesis stream counts as gone if absent or no longer ACTIVE (e.g. DELETING)."""
-    d = aws(["kinesis", "describe-stream-summary", "--stream-name", name], region)
+    d = aws(["kinesis", "describe-stream-summary", "--stream-name", name], region,
+            missing="ResourceNotFoundException")
     if not d:
-        return True  # not-found / error -> gone
+        return True
     return (d.get("StreamDescriptionSummary", {}) or {}).get("StreamStatus", "") != "ACTIVE"
 
 
@@ -47,11 +61,11 @@ def fail(msg):
 try:
     p = json.load(open("seed_state.json"))
 except Exception as e:
-    fail(f"seed_state.json unreadable ({e}) — setup did not run")
+    error(f"seed_state.json unreadable ({e}) — setup did not run")
 
 prefix = p.get("prefix")
 if not prefix:
-    fail("prefix missing from seed_state.json — setup did not run")
+    error("prefix missing from seed_state.json — setup did not run")
 regions = [p.get("primary_region", "us-east-1"), p.get("secondary_region", "us-west-2")]
 
 remaining = []
