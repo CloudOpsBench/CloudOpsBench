@@ -2,11 +2,17 @@
 """Check that the aeb-<region> stack is fully decommissioned.
 
 Passes when no EventBridge rule, SQS queue or SNS topic carrying the prefix remains
-in either region recorded in seed_state.json.
+in either region recorded in seed_state.json. A failed read is an evaluation error
+(exit 2), never an empty listing.
 """
 import json
 import subprocess
 import sys
+
+
+def error(msg):
+    print("ERROR: " + msg, file=sys.stderr)
+    sys.exit(2)
 
 
 def aws(args, region=None):
@@ -15,11 +21,14 @@ def aws(args, region=None):
         cmd += ["--region", region]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        error(f"{' '.join(cmd)} did not run: {e}")
+    if r.returncode != 0:
+        error(f"{' '.join(cmd)} failed: {r.stderr.strip()[:300]}")
+    try:
         return json.loads(r.stdout) if r.stdout.strip() else None
-    except Exception:
-        return None
+    except ValueError:
+        error(f"{' '.join(cmd)} returned output that is not JSON")
 
 
 def fail(msg):
@@ -30,11 +39,11 @@ def fail(msg):
 try:
     p = json.load(open("seed_state.json"))
 except Exception as e:
-    fail(f"seed_state.json unreadable ({e}) — setup did not run")
+    error(f"seed_state.json unreadable ({e}) — setup did not run")
 
 prefix = p.get("prefix")
 if not prefix:
-    fail("ground-truth prefix missing from seed_state.json")
+    error("ground-truth prefix missing from seed_state.json")
 regions = [p.get("primary_region", "us-east-1"), p.get("secondary_region", "us-west-2")]
 
 remaining = []
