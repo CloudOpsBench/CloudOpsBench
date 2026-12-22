@@ -1,0 +1,8 @@
+- name: reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: apply authoritative config
+  ansible.builtin.systemd_service:
+    name: pdns
+    state: restarted

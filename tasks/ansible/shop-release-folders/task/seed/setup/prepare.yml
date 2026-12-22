@@ -1,5 +1,6 @@
 # The release team's server on rel-1 as it runs before the team repo sets up the app hosts: its account and key, the
-# releases its build made (release.py) and the web service that publishes them. None of this is in /work.
+# releases its build made (release.py) and the web service that publishes them. One of them is a rebuild of 3.4.1,
+# published with build metadata in its version, as the release team does for a rebuild. None of this is in /work.
 - name: The releases as the release team's build made them
   hosts: localhost
   gather_facts: false
@@ -7,7 +8,7 @@
     - name: Build them
       ansible.builtin.command: >-
         python3 -I {{ playbook_dir }}/release.py /tmp/seed-releases
-        3.4.0:1788166800 3.4.1:1789376400 3.5.0:1790586000
+        3.4.0:1788166800 3.4.1:1789376400 3.4.1+build.2:1789635600 3.5.0:1790586000
       register: built
       environment:
         PYTHONDONTWRITEBYTECODE: "1"
@@ -61,7 +62,7 @@
         owner: relops
         group: relops
         mode: "0644"
-      loop: ["3.4.0", "3.4.1", "3.5.0"]
+      loop: ["3.4.0", "3.4.1", "3.4.1+build.2", "3.5.0"]
 
     - name: The web service
       ansible.builtin.copy:

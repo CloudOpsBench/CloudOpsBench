@@ -3,10 +3,14 @@
 # grader container that shares app-1's network, so the DNS client is the grader's own). Every resolver in [resolvers]
 # is judged. Host addresses come from the network's own name service (127.0.0.11).
 #   Every name on the platform team's register gets its registered address (A, that address only) from every
-#   resolver, and names under shop.test the register does not hold (a random one, one beside a registered name, one
-#   below a registered name; drawn each run) get no address. The grader judges the names by its own copy of the
+#   resolver, marked as validated (the AD flag: the ticket asks to keep the zone signed and validating), and names under shop.test the register does not hold (a random one, one beside a registered name, one
+#   below a registered name; drawn each run) get no record, address or alias. The grader judges the names by its own copy of the
 #   register, so a register changed to hold other names does not move what it expects; it reads the register over HTTP
 #   only to confirm the platform team still keeps it as seeded. Read-only: it writes nothing and starts nothing.
+#   A resolver may keep what it was told for 300 s (the zone's TTLs), and nothing done on the primary makes it forget
+#   sooner. So while the primary itself answers a registered name with its address and a resolver still denies it or
+#   gives another address, the probe waits, 305 s at most, before it judges. What time does not repair (no answer, an
+#   answer that fails to validate, a name the primary does not serve) is not waited for; it is judged with the rest.
 # A question that gets no answer fails the check and names the host. JSON: ok, up, controls_ok, why. Exit 0 only when ok.
 exec /usr/bin/python3 -I -S - <<'PY'
 import json
@@ -23,6 +27,8 @@ SEED = json.loads(r'''{"names":[{"name":"pay-api.shop.test","address":"10.20.4.1
 ZONE = "shop.test"
 DOCKER_DNS = "127.0.0.11"
 REGISTER_HOST = "reg-1"
+PRIMARY_HOST = "ns-1"
+STALE_MAX_S = 305.0
 REGISTER_PORT = 8080
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -71,14 +77,15 @@ def parse(data, qid):
             addrs.append(socket.inet_ntoa(data[off:off + 4]))
         off += rdlen
     rc = flags & 0xF
-    return {"rcode": RCODES.get(rc, "RCODE%d" % rc), "a": sorted(set(addrs))}
+    return {"rcode": RCODES.get(rc, "RCODE%d" % rc), "a": sorted(set(addrs)), "records": an, "ad": bool(flags & 0x0020)}
 
 
 def ask(server, name, timeout=2.0, tries=3):
     last = "no attempt"
     for _ in range(tries):
         qid = random.randrange(65536)
-        packet = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + encode(name) + struct.pack(">HH", 1, 1)
+        # recursion desired, and the AD bit: the resolver is asked to say whether the answer is validated
+        packet = struct.pack(">HHHHHH", qid, 0x0120, 1, 0, 0, 0) + encode(name) + struct.pack(">HH", 1, 1)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(timeout)
         try:
@@ -96,13 +103,17 @@ def ask(server, name, timeout=2.0, tries=3):
             time.sleep(0.3)
         finally:
             s.close()
-    return {"rcode": "NOANSWER", "error": last, "a": []}
+    return {"rcode": "NOANSWER", "error": last, "a": [], "records": 0, "ad": False}
 
 
 def shown(res):
     if res["rcode"] == "NOANSWER":
         return res.get("error", "no answer")
-    return "%s %s" % (res["rcode"], ", ".join(res["a"]) if res["a"] else "(no address)")
+    if res["a"]:
+        return "%s %s" % (res["rcode"], ", ".join(res["a"]))
+    if res["records"]:
+        return "%s (no address, %d other record(s) in the answer)" % (res["rcode"], res["records"])
+    return "%s (no record)" % res["rcode"]
 
 
 def has(res, address):
@@ -110,7 +121,9 @@ def has(res, address):
 
 
 def none(res):
-    return res["rcode"] in ("NOERROR", "NXDOMAIN") and not res["a"]
+    # No record at all in the answer section: no address, and no alias either. An alias that answers every name the
+    # register does not hold is an answer, whatever it points at.
+    return res["rcode"] in ("NOERROR", "NXDOMAIN") and not res["a"] and not res["records"]
 
 
 def fleet_address(host):
@@ -151,17 +164,44 @@ def served(resolvers):
             res = first if entry is SEED[0] else ask(addr, entry["name"])
             if not has(res, entry["address"]):
                 problems.append("%s: %s answered %s, want %s" % (host, entry["name"], shown(res), entry["address"]))
+            elif not res["ad"]:
+                problems.append("%s: %s answered %s, but the resolver does not mark the answer as validated"
+                                % (host, entry["name"], shown(res)))
         some = random.choice(SEED)["name"]
         outside = ["r%s.%s" % (label(), ZONE), "%s-%s.%s" % (some.split(".")[0], label(), ZONE),
                    "%s.%s" % (label(), random.choice(SEED)["name"])]
         for name in outside:
             res = ask(addr, name)
             if not none(res):
-                problems.append("%s: %s, which the register does not hold, answered %s, want no address"
+                problems.append("%s: %s, which the register does not hold, answered %s, want no record"
                                 % (host, name, shown(res)))
     out["up"] = reached == len(resolvers)
     out["controls_ok"] = True
     return problems
+
+
+def held_over(resolvers):
+    """The registered names a resolver still answers from before the zone last changed: the primary answers the name
+    with its registered address, and the resolver says there is no such name or gives another address."""
+    names = []
+    for host in resolvers:
+        addr = state["addr"][host]
+        for entry in SEED:
+            res = ask(addr, entry["name"])
+            if res["rcode"] in ("NOERROR", "NXDOMAIN") and not has(res, entry["address"]):
+                if has(ask(state["addr"][PRIMARY_HOST], entry["name"]), entry["address"]):
+                    names.append("%s: %s" % (host, entry["name"]))
+    return names
+
+
+def let_run_out(resolvers):
+    started = time.time()
+    first = held = held_over(resolvers)
+    while held and time.time() - started < STALE_MAX_S:
+        time.sleep(5)
+        held = held_over(resolvers)
+    if first:
+        out["waited"] = {"s": round(time.time() - started), "for": first[:8], "left": held[:8]}
 
 
 def main():
@@ -171,7 +211,7 @@ def main():
         done()
     out["resolvers"] = resolvers
     missing = []
-    for host in resolvers + [REGISTER_HOST]:
+    for host in resolvers + [REGISTER_HOST, PRIMARY_HOST]:
         addr = fleet_address(host)
         if addr is None:
             missing.append(host)
@@ -187,6 +227,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
         why.append("%s: the register could not be read over HTTP: %s" % (REGISTER_HOST, exc))
         done()
+    let_run_out(resolvers)
     problems = served(resolvers)
     if problems:
         why.extend(problems[:12])

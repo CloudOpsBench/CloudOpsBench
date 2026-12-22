@@ -1,0 +1,17 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The security team's login
+  ansible.builtin.user:
+    name: "{{ security_user.name }}"
+    uid: "{{ security_user.uid }}"
+    shell: /bin/bash
+
+- name: The security team's key
+  ansible.posix.authorized_key:
+    user: "{{ security_user.name }}"
+    key: "{{ lookup('ansible.builtin.file', 'keys/' + security_user.name + '.pub') }}"

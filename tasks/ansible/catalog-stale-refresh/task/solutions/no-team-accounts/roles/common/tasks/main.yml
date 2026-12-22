@@ -1,0 +1,18 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: cron, without the mail server it recommends (our hosts send no mail)
+  ansible.builtin.apt:
+    name: cron
+    state: present
+    install_recommends: false
+
+- name: cron is running
+  ansible.builtin.service:
+    name: cron
+    state: started
+    enabled: true

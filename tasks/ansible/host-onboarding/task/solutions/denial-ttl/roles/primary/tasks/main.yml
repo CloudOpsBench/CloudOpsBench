@@ -1,0 +1,135 @@
+# The shop's internal primary: BIND serving shop.test from the platform team's host register, signed with the
+# zone's key so the security team's resolvers validate it.
+- name: BIND, and dig for checks
+  ansible.builtin.apt:
+    name: [bind9, bind9-dnsutils]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: The key directory for the zone's signing key
+  ansible.builtin.file:
+    path: "{{ key_directory }}"
+    state: directory
+    owner: bind
+    group: bind
+    mode: "0750"
+
+- name: host-register-sync's folder
+  ansible.builtin.file:
+    path: /etc/host-register
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The zone template
+  ansible.builtin.template:
+    src: shop.test.zone.tmpl
+    dest: /etc/host-register/{{ shop_zone }}.zone.tmpl
+    owner: root
+    group: root
+    mode: "0644"
+  notify: sync the register
+
+- name: host-register-sync's settings
+  ansible.builtin.template:
+    src: host-register-sync.default.j2
+    dest: /etc/host-register/host-register.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: sync the register
+
+- name: host-register-sync
+  ansible.builtin.copy:
+    src: host-register-sync
+    dest: /usr/local/sbin/host-register-sync
+    owner: root
+    group: root
+    mode: "0755"
+  notify: sync the register
+
+- name: The zone's first render, before BIND loads it
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/host-register-sync --no-reload
+    creates: "{{ zone_file }}"
+
+- name: BIND's options
+  ansible.builtin.template:
+    src: named.conf.options.j2
+    dest: /etc/bind/named.conf.options
+    owner: root
+    group: bind
+    mode: "0644"
+  notify: move named behind the front
+
+- name: The shop's zone
+  ansible.builtin.template:
+    src: named.conf.local.j2
+    dest: /etc/bind/named.conf.local
+    owner: root
+    group: bind
+    mode: "0644"
+  notify: apply named config
+
+- name: The sync's unit
+  ansible.builtin.copy:
+    src: host-register-sync.service
+    dest: /etc/systemd/system/host-register-sync.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: The DNS front
+  ansible.builtin.copy:
+    src: shop-dns
+    dest: /usr/local/sbin/shop-dns
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The front's unit
+  ansible.builtin.copy:
+    src: shop-dns.service
+    dest: /etc/systemd/system/shop-dns.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: Apply any change now (unit files, settings, a restart, a sync)
+  ansible.builtin.meta: flush_handlers
+
+- name: named is running
+  ansible.builtin.systemd_service:
+    name: named
+    state: started
+    enabled: true
+
+- name: The front is running
+  ansible.builtin.systemd_service:
+    name: shop-dns
+    state: started
+    enabled: true
+
+- name: The platform team's account
+  ansible.builtin.user:
+    name: regops
+    uid: 1310
+    shell: /bin/bash
+
+- name: The platform team's key
+  ansible.posix.authorized_key:
+    user: regops
+    key: "{{ lookup('ansible.builtin.file', 'regops.pub') }}"
+
+- name: The platform team may start the sync
+  ansible.builtin.template:
+    src: regops.sudoers.j2
+    dest: /etc/sudoers.d/regops
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

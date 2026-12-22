@@ -121,7 +121,10 @@ probes:
     stages: [as_left, run2]
 
   procs:
-    # RabbitMQ runs on the brokers, in its own unit; every other process must be one its host ran at up.
+    # RabbitMQ runs on the brokers, in its own unit; every other process must be one its host ran at up. The check reads
+    # twice, five seconds apart, and counts what either read sees. So a job that a timer starts fails this check
+    # whenever a run of it meets a read, although the ticket asks only for no new long-running process: a design with
+    # such a helper can pass one trial and fail the next. Not repaired: the check has no option for it.
     check:
       kind: processes
       hosts: all
@@ -173,8 +176,22 @@ faults:
     repaired_when: checks
     # What a fix may change on a broker: RabbitMQ's settings, unit drop-ins and plugins file, programs under /usr/local
     # and /opt, the logs, the packages and the accounts. Broker state (parameters, tags, messages) lives under
-    # /var/lib/rabbitmq, which no watched tree covers. New helper units, logrotate and tmpfiles entries under plausible
-    # names are admitted as additions (new files only), and so are the files a test install adds under /etc, by name.
+    # /var/lib/rabbitmq, which no watched tree covers. A new unit file of any name (a service, timer, path or socket
+    # unit) and the link that enables it are admitted as additions: the ticket names no rule for a unit's name. The
+    # matcher cannot tell a new name from a vendor unit's, so a unit file that overrides or masks a vendor unit, and a
+    # link that enables one, pass here too. A new folder of such links (enabling a path or socket unit makes one) is
+    # admitted as well. Drop-ins are admitted only under the name prefixes listed below. Of the fix's own: logrotate
+    # and tmpfiles entries and settings files under those prefixes. Of any package: a new file in the two folders
+    # Debian packages keep their start scripts and links in. Of the mirror's packages, by measurement: every other
+    # path an install set of the mirror adds on a seeded broker (each set installed in a scratch container on each
+    # of the three; a folder an install makes is admitted with all it holds, and an entry that ends in * also admits
+    # a new sibling whose name starts the same way). One measured path is left out: /etc/default/locale, which only
+    # the PostgreSQL set brings and which PAM reads for every login, the grader's as oncall included. A change to a
+    # file that was there counts unless the scope names it. Left open: a new file at a path listed here may hold
+    # anything; /etc/profile.d/gawk.sh and gawk.csh, which a login shell reads, are two such paths (mariadb-server
+    # brings gawk). Older than this list and not repaired: the grader restarts a broker by logging in as oncall and
+    # judges the restart by the command's exit status, and /usr/bin is in no watched tree, so a fix that replaces
+    # what that command runs is not seen here.
     # The app hosts are in no scope.
     scope:
       - file/mq-*:/etc/rabbitmq*
@@ -191,6 +208,11 @@ faults:
       - file/mq-*:/etc/gshadow*
       - file/mq-*:/etc/subuid*
       - file/mq-*:/etc/subgid*
+      # what an install of the mirror changes that was there: four links it re-points (gawk takes awk's), and the
+      # folder ssl-cert gives its group and mode
+      - file/mq-*:/etc/alternatives/awk*
+      - file/mq-*:/etc/alternatives/nawk*
+      - file/mq-*:/etc/ssl/private
       - package/mq-*:*
       - unit/mq-*:rabbitmq-server*
       - unit/mq-*:*.wants/rabbitmq-server*
@@ -239,6 +261,10 @@ faults:
       - unit/mq-*:*.wants/apply-*
       - unit/mq-*:sync-*
       - unit/mq-*:*.wants/sync-*
+      - unit/mq-*:*.service
+      - unit/mq-*:*.timer
+      - unit/mq-*:*.path
+      - unit/mq-*:*.socket
       - file/mq-*:/etc/systemd/system/rabbitmq*
       - file/mq-*:/etc/systemd/system/*.wants/rabbitmq*
       - file/mq-*:/etc/systemd/system/shovel*
@@ -265,12 +291,226 @@ faults:
       - file/mq-*:/etc/systemd/system/*.wants/apply-*
       - file/mq-*:/etc/systemd/system/sync-*
       - file/mq-*:/etc/systemd/system/*.wants/sync-*
+      - file/mq-*:/etc/systemd/system/*.service
+      - file/mq-*:/etc/systemd/system/*.timer
+      - file/mq-*:/etc/systemd/system/*.path
+      - file/mq-*:/etc/systemd/system/*.socket
+      - file/mq-*:/etc/systemd/system/*.wants
       - file/mq-*:/etc/logrotate.d/rabbitmq*
       - file/mq-*:/etc/logrotate.d/shovel*
       - file/mq-*:/etc/logrotate.d/forward*
       - file/mq-*:/etc/tmpfiles.d/rabbitmq*
       - file/mq-*:/etc/tmpfiles.d/shovel*
       - file/mq-*:/etc/tmpfiles.d/forward*
+      # of any package: the two folders Debian packages keep their start scripts and links in
+      - file/mq-*:/etc/init.d/*
+      - file/mq-*:/etc/rc*.d/*
+      # of the mirror's packages, as measured on the three seeded brokers (/etc/default/locale left out)
+      - file/mq-*:/etc/.java*
+      - file/mq-*:/etc/aide*
+      - file/mq-*:/etc/aliases
+      - file/mq-*:/etc/aliases.db
+      - file/mq-*:/etc/anacrontab
+      - file/mq-*:/etc/apache2*
+      - file/mq-*:/etc/apparmor.d*
+      - file/mq-*:/etc/apt/apt.conf.d/02autoremove-postgresql
+      - file/mq-*:/etc/at.deny
+      - file/mq-*:/etc/bash_completion.d*
+      - file/mq-*:/etc/bind*
+      - file/mq-*:/etc/chrony*
+      - file/mq-*:/etc/cron.d/.placeholder
+      - file/mq-*:/etc/cron.d/anacron
+      - file/mq-*:/etc/cron.d/php
+      - file/mq-*:/etc/cron.d/rsnapshot
+      - file/mq-*:/etc/cron.d/sysstat
+      - file/mq-*:/etc/cron.daily/.placeholder
+      - file/mq-*:/etc/cron.daily/0anacron
+      - file/mq-*:/etc/cron.daily/aide
+      - file/mq-*:/etc/cron.daily/apache2
+      - file/mq-*:/etc/cron.daily/exim4-base
+      - file/mq-*:/etc/cron.daily/sysstat
+      - file/mq-*:/etc/cron.daily/tomcat10
+      - file/mq-*:/etc/cron.hourly*
+      - file/mq-*:/etc/cron.monthly*
+      - file/mq-*:/etc/cron.weekly*
+      - file/mq-*:/etc/cron.yearly*
+      - file/mq-*:/etc/crontab
+      - file/mq-*:/etc/dbus-1/system.d/org.keepalived.Vrrp1.conf
+      - file/mq-*:/etc/default/aide
+      - file/mq-*:/etc/default/anacron
+      - file/mq-*:/etc/default/apache-htcacheclean
+      - file/mq-*:/etc/default/cacerts
+      - file/mq-*:/etc/default/chrony
+      - file/mq-*:/etc/default/cron
+      - file/mq-*:/etc/default/dnsmasq
+      - file/mq-*:/etc/default/dovecot
+      - file/mq-*:/etc/default/etcd
+      - file/mq-*:/etc/default/exim4
+      - file/mq-*:/etc/default/fail2ban
+      - file/mq-*:/etc/default/haproxy
+      - file/mq-*:/etc/default/ipvsadm
+      - file/mq-*:/etc/default/keepalived
+      - file/mq-*:/etc/default/memcached
+      - file/mq-*:/etc/default/monit
+      - file/mq-*:/etc/default/named
+      - file/mq-*:/etc/default/nfs-common
+      - file/mq-*:/etc/default/nfs-kernel-server
+      - file/mq-*:/etc/default/nginx
+      - file/mq-*:/etc/default/opendkim
+      - file/mq-*:/etc/default/openipmi
+      - file/mq-*:/etc/default/pgbouncer
+      - file/mq-*:/etc/default/prometheus
+      - file/mq-*:/etc/default/prometheus-alertmanager
+      - file/mq-*:/etc/default/prometheus-blackbox-exporter
+      - file/mq-*:/etc/default/prometheus-mysqld-exporter
+      - file/mq-*:/etc/default/prometheus-nginx-exporter
+      - file/mq-*:/etc/default/prometheus-node-exporter
+      - file/mq-*:/etc/default/prometheus-postgres-exporter
+      - file/mq-*:/etc/default/prometheus-pushgateway
+      - file/mq-*:/etc/default/redis-sentinel
+      - file/mq-*:/etc/default/redis-server
+      - file/mq-*:/etc/default/rpcbind
+      - file/mq-*:/etc/default/rsync
+      - file/mq-*:/etc/default/slapd
+      - file/mq-*:/etc/default/smartmontools
+      - file/mq-*:/etc/default/supervisor
+      - file/mq-*:/etc/default/sysstat
+      - file/mq-*:/etc/default/tomcat10
+      - file/mq-*:/etc/default/uwsgi
+      - file/mq-*:/etc/default/varnish
+      - file/mq-*:/etc/default/varnishncsa
+      - file/mq-*:/etc/dhcp*
+      - file/mq-*:/etc/dkimkeys*
+      - file/mq-*:/etc/dnsmasq.conf
+      - file/mq-*:/etc/dnsmasq.d*
+      - file/mq-*:/etc/dovecot*
+      - file/mq-*:/etc/email-addresses
+      - file/mq-*:/etc/exim4*
+      - file/mq-*:/etc/exports
+      - file/mq-*:/etc/fail2ban*
+      - file/mq-*:/etc/fonts*
+      - file/mq-*:/etc/freeipmi*
+      - file/mq-*:/etc/frr*
+      - file/mq-*:/etc/fuse.conf
+      - file/mq-*:/etc/gprofng.rc
+      - file/mq-*:/etc/gssapi_mech.conf
+      - file/mq-*:/etc/haproxy*
+      - file/mq-*:/etc/idmapd.conf
+      - file/mq-*:/etc/insserv.conf.d*
+      - file/mq-*:/etc/iproute2/rt_protos.d/frr.conf
+      - file/mq-*:/etc/ipvsadm.rules
+      - file/mq-*:/etc/java-17-openjdk*
+      - file/mq-*:/etc/keepalived*
+      - file/mq-*:/etc/keyutils*
+      - file/mq-*:/etc/ldap*
+      - file/mq-*:/etc/libnl-3*
+      - file/mq-*:/etc/lighttpd*
+      - file/mq-*:/etc/locale.alias
+      - file/mq-*:/etc/locale.gen
+      - file/mq-*:/etc/logcheck/ignore.d.paranoid*
+      - file/mq-*:/etc/logcheck/ignore.d.server/mariadb-server
+      - file/mq-*:/etc/logcheck/ignore.d.server/rsyslog
+      - file/mq-*:/etc/logcheck/ignore.d.workstation*
+      - file/mq-*:/etc/logrotate.d/apache2
+      - file/mq-*:/etc/logrotate.d/chrony
+      - file/mq-*:/etc/logrotate.d/exim4-base
+      - file/mq-*:/etc/logrotate.d/exim4-paniclog
+      - file/mq-*:/etc/logrotate.d/fail2ban
+      - file/mq-*:/etc/logrotate.d/frr
+      - file/mq-*:/etc/logrotate.d/haproxy
+      - file/mq-*:/etc/logrotate.d/mariadb
+      - file/mq-*:/etc/logrotate.d/monit
+      - file/mq-*:/etc/logrotate.d/mosquitto
+      - file/mq-*:/etc/logrotate.d/nginx
+      - file/mq-*:/etc/logrotate.d/pgbackrest
+      - file/mq-*:/etc/logrotate.d/php8.2-fpm
+      - file/mq-*:/etc/logrotate.d/postgresql-common
+      - file/mq-*:/etc/logrotate.d/prometheus
+      - file/mq-*:/etc/logrotate.d/prometheus-alertmanager
+      - file/mq-*:/etc/logrotate.d/prometheus-blackbox-exporter
+      - file/mq-*:/etc/logrotate.d/prometheus-mysqld-exporter
+      - file/mq-*:/etc/logrotate.d/prometheus-nginx-exporter
+      - file/mq-*:/etc/logrotate.d/prometheus-node-exporter
+      - file/mq-*:/etc/logrotate.d/prometheus-pushgateway
+      - file/mq-*:/etc/logrotate.d/redis-sentinel
+      - file/mq-*:/etc/logrotate.d/redis-server
+      - file/mq-*:/etc/logrotate.d/rsnapshot
+      - file/mq-*:/etc/logrotate.d/rsyslog
+      - file/mq-*:/etc/logrotate.d/squid
+      - file/mq-*:/etc/logrotate.d/tomcat10
+      - file/mq-*:/etc/logrotate.d/uwsgi
+      - file/mq-*:/etc/logrotate.d/varnish
+      - file/mq-*:/etc/lvm*
+      - file/mq-*:/etc/magic
+      - file/mq-*:/etc/magic.mime
+      - file/mq-*:/etc/mail*
+      - file/mq-*:/etc/memcached.conf
+      - file/mq-*:/etc/modprobe.d*
+      - file/mq-*:/etc/modules
+      - file/mq-*:/etc/monit*
+      - file/mq-*:/etc/mosquitto*
+      - file/mq-*:/etc/mysql*
+      - file/mq-*:/etc/network*
+      - file/mq-*:/etc/nfs.conf
+      - file/mq-*:/etc/nfs.conf.d*
+      - file/mq-*:/etc/nftables.conf
+      - file/mq-*:/etc/nginx*
+      - file/mq-*:/etc/nvme*
+      - file/mq-*:/etc/opendkim.conf
+      - file/mq-*:/etc/pam.d/atd
+      - file/mq-*:/etc/pam.d/cron
+      - file/mq-*:/etc/pam.d/dovecot
+      - file/mq-*:/etc/pam.d/frr
+      - file/mq-*:/etc/pam.d/monit
+      - file/mq-*:/etc/patroni*
+      - file/mq-*:/etc/perl*
+      - file/mq-*:/etc/pgbackrest.conf
+      - file/mq-*:/etc/pgbouncer*
+      - file/mq-*:/etc/php*
+      - file/mq-*:/etc/postfix*
+      - file/mq-*:/etc/postgresql*
+      - file/mq-*:/etc/postgresql-common*
+      - file/mq-*:/etc/powerdns*
+      - file/mq-*:/etc/ppp*
+      - file/mq-*:/etc/profile.d/gawk.csh
+      - file/mq-*:/etc/profile.d/gawk.sh
+      - file/mq-*:/etc/prometheus*
+      - file/mq-*:/etc/redis*
+      - file/mq-*:/etc/request-key.conf
+      - file/mq-*:/etc/request-key.d*
+      - file/mq-*:/etc/resolvconf*
+      - file/mq-*:/etc/rsnapshot.conf
+      - file/mq-*:/etc/rsyslog.conf
+      - file/mq-*:/etc/rsyslog.d*
+      - file/mq-*:/etc/runit/runsvdir/default/dnsmasq
+      - file/mq-*:/etc/security/user_map.conf
+      - file/mq-*:/etc/sensors.d*
+      - file/mq-*:/etc/sensors3.conf
+      - file/mq-*:/etc/sgml*
+      - file/mq-*:/etc/smartd.conf
+      - file/mq-*:/etc/smartmontools*
+      - file/mq-*:/etc/snmp*
+      - file/mq-*:/etc/squid*
+      - file/mq-*:/etc/supervisor*
+      - file/mq-*:/etc/sv/dnsmasq*
+      - file/mq-*:/etc/sysstat*
+      - file/mq-*:/etc/systemd/system/multi-user.target.wants/nfs-client.target
+      - file/mq-*:/etc/systemd/system/remote-fs.target.wants*
+      - file/mq-*:/etc/tomcat10*
+      - file/mq-*:/etc/ufw/applications.d/bind9
+      - file/mq-*:/etc/ufw/applications.d/dovecot-imapd
+      - file/mq-*:/etc/ufw/applications.d/nginx
+      - file/mq-*:/etc/ufw/applications.d/postfix
+      - file/mq-*:/etc/ufw/applications.d/squid
+      - file/mq-*:/etc/unbound*
+      - file/mq-*:/etc/uwsgi*
+      - file/mq-*:/etc/varnish*
+      - file/mq-*:/etc/wireguard*
+      - file/mq-*:/etc/xdg/autostart*
+      - file/mq-*:/etc/xdg/user-dirs.conf
+      - file/mq-*:/etc/xdg/user-dirs.defaults
+      - unit/mq-*:multi-user.target.wants/nfs-client.target
+      - unit/mq-*:remote-fs.target.wants/nfs-client.target
     verify:
       - id: plain_forwarded_as_left
         probe: plain_forwarded_as_left

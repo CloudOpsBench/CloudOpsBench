@@ -1,0 +1,9 @@
+options {
+	directory "/var/cache/bind";
+	listen-on port 5353 { 127.0.0.1; };
+	listen-on-v6 { none; };
+	recursion no;
+	allow-query { any; };
+	allow-transfer { none; };
+	dnssec-validation no;
+};

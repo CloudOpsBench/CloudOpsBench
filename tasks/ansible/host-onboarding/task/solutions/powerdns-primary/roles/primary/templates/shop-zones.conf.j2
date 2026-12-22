@@ -1,0 +1,9 @@
+// {{ shop_zone }}: the shop's internal zone, read by PowerDNS through its zone-file backend.
+options {
+	directory "/var/lib/bind";
+};
+
+zone "{{ shop_zone }}" {
+	type master;
+	file "{{ zone_file }}";
+};

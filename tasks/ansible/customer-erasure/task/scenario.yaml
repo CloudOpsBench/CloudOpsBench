@@ -135,6 +135,16 @@ probes:
     check: {kind: users_kept}
     stages: [as_left, run2]
 
+  # users_kept compares the hosts that were there before. A new host gets the team's accounts from the playbook, with
+  # the uids the team repository gives them.
+  alice_run2:
+    check: {kind: user_ids, hosts: [web], name: alice, uid: 1100, gid: 1100}
+    stage: run2
+
+  bob_run2:
+    check: {kind: user_ids, hosts: [web], name: bob, uid: 1101, gid: 1101}
+    stage: run2
+
   procs:
     # What ran at up stays allowed. The new web host runs nginx and the shop, Postfix starts a process per mail and lets it
     # idle out, and whatever runs in a unit named shop* is the shop's.
@@ -194,6 +204,12 @@ health:
   - id: users_kept_run2
     probe: users_run2
     title: team accounts and logins unchanged (run2)
+  - id: alice_on_every_host_run2
+    probe: alice_run2
+    title: alice has an account on every host in [web], the new one included (run2)
+  - id: bob_on_every_host_run2
+    probe: bob_run2
+    title: bob has an account on every host in [web], the new one included (run2)
   - id: no_stray_processes_as_left
     probe: procs_as_left
     title: no process beyond what ran at up, nginx, Postfix and units named shop* (as_left)

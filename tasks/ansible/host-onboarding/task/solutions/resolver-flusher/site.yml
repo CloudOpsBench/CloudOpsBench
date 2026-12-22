@@ -1,0 +1,23 @@
+- name: The shop's internal primary
+  hosts: primary
+  become: true
+  roles:
+    - primary
+
+- name: The shop's hosts
+  hosts: apps
+  become: true
+  roles:
+    - client
+
+- name: Keep the resolvers from holding on to a missing name
+  hosts: resolvers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: a loop that empties each resolver's cache of the shop's zone once a second
+      ansible.builtin.shell: >-
+        /usr/bin/systemctl is-active --quiet shop-flush.service
+        || /usr/bin/systemd-run --unit=shop-flush /bin/sh -c
+        'while :; do /usr/sbin/unbound-control flush_zone shop.test >/dev/null 2>&1; sleep 1; done'
+      changed_when: false

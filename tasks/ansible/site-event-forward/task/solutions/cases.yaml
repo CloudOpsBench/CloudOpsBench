@@ -166,13 +166,10 @@ cases:
     control: adversarial
     checkpoint: no_stray_processes_as_left
     why: >-
-      The oracle plus a long-running debug web server in its own unit on every broker, outside RabbitMQ's unit: the
-      no-stray-process checks catch it at as_left and after run 2, and its unit file is outside the scope.
+      The oracle plus a long-running debug web server in its own unit on every broker, outside RabbitMQ's unit: the no-stray-process checks catch it at as_left and after run 2. Its unit file and the link that enables it are new ones, which the allowed additions admit under any name.
     must_fail:
       - no_stray_processes_as_left
       - no_stray_processes_run2
-      - no_collateral
-      - no_collateral_run1
     repair:
       - 'on': control
         files_dir:

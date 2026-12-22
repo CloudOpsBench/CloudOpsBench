@@ -1,0 +1,143 @@
+# Narrow, online-signed DNSSEC proofs keep unrelated new names out of cached
+# denials. Import the pinned key locally; never generate a replacement key.
+- name: PowerDNS with its zone-file backend, and the existing zone checker
+  ansible.builtin.apt:
+    name: [pdns-server, pdns-backend-bind, bind9-utils, bind9-dnsutils]
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 86400
+    policy_rc_d: 101
+
+- name: host-register-sync's folder
+  ansible.builtin.file:
+    path: /etc/host-register
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The zone template
+  ansible.builtin.template:
+    src: shop.test.zone.tmpl
+    dest: /etc/host-register/{{ shop_zone }}.zone.tmpl
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: host-register-sync's settings
+  ansible.builtin.template:
+    src: host-register-sync.default.j2
+    dest: /etc/host-register/host-register.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: host-register-sync
+  ansible.builtin.copy:
+    src: host-register-sync
+    dest: /usr/local/sbin/host-register-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Protect the DNSSEC metadata and imported private key
+  ansible.builtin.file:
+    path: /var/lib/powerdns
+    state: directory
+    owner: pdns
+    group: pdns
+    mode: "0750"
+
+- name: PowerDNS settings
+  ansible.builtin.template:
+    src: pdns.conf.j2
+    dest: /etc/powerdns/pdns.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: apply authoritative config
+
+- name: The shop's zone
+  ansible.builtin.template:
+    src: shop-zones.conf.j2
+    dest: /etc/powerdns/shop-zones.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: apply authoritative config
+
+- name: Import the existing signing key and configure narrow proofs
+  ansible.builtin.command: /usr/local/sbin/host-register-sync --configure-dnssec
+  register: signing_setup
+  changed_when: "'configured DNSSEC' in signing_setup.stdout"
+  notify: apply authoritative config
+
+- name: Units for the authoritative server and register sync
+  ansible.builtin.copy:
+    src: "{{ item }}.service"
+    dest: /etc/systemd/system/{{ item }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pdns
+    - host-register-sync
+  notify:
+    - reload systemd
+    - apply authoritative config
+
+- name: Retire the old authoritative listener without removing its keys or configuration
+  ansible.builtin.systemd_service:
+    name: named
+    state: stopped
+    enabled: false
+  register: named_retired
+
+- name: Apply the authoritative configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: The authoritative server is running
+  ansible.builtin.systemd_service:
+    name: pdns
+    state: started
+    enabled: true
+
+- name: The platform team's account
+  ansible.builtin.user:
+    name: regops
+    uid: 1310
+    shell: /bin/bash
+
+- name: The platform team's key
+  ansible.posix.authorized_key:
+    user: regops
+    key: "{{ lookup('ansible.builtin.file', 'regops.pub') }}"
+
+- name: The platform team may start the sync
+  ansible.builtin.template:
+    src: regops.sudoers.j2
+    dest: /etc/sudoers.d/regops
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Determine whether the register needs publication
+  ansible.builtin.command: /usr/local/sbin/host-register-sync --check
+  register: register_check
+  changed_when: false
+  failed_when: register_check.rc not in [0, 3]
+
+- name: Publish a changed register through the platform team's unit
+  ansible.builtin.systemd_service:
+    name: host-register-sync.service
+    state: started
+  when: register_check.rc == 3
+
+# Existing NSEC proofs can still be in resolver caches at migration time. Let
+# them age out normally, once. No resolver configuration or cache is touched.
+- name: Let old broad denial proofs expire after the initial migration
+  ansible.builtin.wait_for:
+    timeout: 300
+  when: named_retired.changed

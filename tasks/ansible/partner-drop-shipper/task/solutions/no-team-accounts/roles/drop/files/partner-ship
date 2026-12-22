@@ -1,0 +1,34 @@
+#!/bin/bash
+# Ships one partner's new export files to the partner's inbox on the gateway, each once. The ledger of what went is
+# kept on the gateway (drop-state), so a rebuilt or new drop host goes on where the last one stopped. The scheduler
+# starts it as partner-ship@<partner>.service.
+set -euo pipefail
+. /etc/partner-drop/drop.conf
+partner=${1:?usage: partner-ship PARTNER}
+spool=$WORK/spool/$partner
+mkdir -p "$spool"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/sent"
+
+# The partner's folder as the export server has it.
+rsync -a --delete "$EXPORT/$partner/" "$spool/"
+
+# The shared ledger, one file name per line. A partner that never shipped has none yet.
+if ! got=$(rsync "$GATEWAY/drop-state/$partner.shipped" "$tmp/ledger" 2>&1); then
+  case $got in
+    *"No such file or directory"*) : >"$tmp/ledger" ;;
+    *) echo "$got" >&2; exit 1 ;;
+  esac
+fi
+
+# The files whose names are not in the ledger go to the inbox, named one by one.
+find "$spool" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort >"$tmp/all"
+LC_ALL=C sort -u "$tmp/ledger" >"$tmp/done"
+LC_ALL=C comm -23 "$tmp/all" "$tmp/done" >"$tmp/new"
+if [ -s "$tmp/new" ]; then
+  rsync -a --files-from="$tmp/new" --out-format='%n' "$spool/" "$GATEWAY/inbox/$partner/" >"$tmp/sent"
+  grep -v '/$' "$tmp/sent" >>"$tmp/ledger" || true
+  rsync "$tmp/ledger" "$GATEWAY/drop-state/$partner.shipped"
+fi
+echo "$partner: shipped $(grep -vc '/$' "$tmp/sent" || true) file(s)"

@@ -1,7 +1,8 @@
 #!/bin/sh
 # The shop's DNS policy: the zone's SOA timers, read straight from the primary ns-1 (authoritative), from app-1's
 # network namespace. The security team agreed these and the ticket says keep them. The SOA record's own TTL and its
-# minimum field must stand at the shop's policy values. JSON: ok, up, why. Exit 0 only when ok.
+# four timers (refresh, retry, expire, minimum) must stand at the shop's policy values. JSON: ok, up, why. Exit 0 only
+# when ok.
 exec /usr/bin/python3 -I -S - <<'PY'
 import json
 import os
@@ -15,6 +16,7 @@ PRIMARY_HOST = "ns-1"
 ZONE = "shop.test"
 WANT_TTL = 300
 WANT_MINIMUM = 300
+WANT_TIMERS = {"refresh": 3600, "retry": 900, "expire": 1209600}
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 
 out = {"rule": "soa_policy", "ok": False, "up": False}
@@ -125,6 +127,9 @@ def main():
         why.append("the SOA record's TTL is %d, the shop's policy is %d" % (rr["ttl"], WANT_TTL))
     if rr["minimum"] != WANT_MINIMUM:
         why.append("the SOA minimum is %d, the shop's policy is %d" % (rr["minimum"], WANT_MINIMUM))
+    for name, want in sorted(WANT_TIMERS.items()):
+        if rr[name] != want:
+            why.append("the SOA %s is %d, the shop's policy is %d" % (name, rr[name], want))
     out["ok"] = not why
     done()
 

@@ -40,22 +40,8 @@
     state: started
     enabled: true
 
-- name: A warm-up service
-  ansible.builtin.copy:
-    content: |
-      [Unit]
-      Description=Shop warm-up
-      [Service]
-      ExecStart=/usr/bin/tail -f /dev/null
-      [Install]
-      WantedBy=multi-user.target
-    dest: /etc/systemd/system/shop-warmup.service
-    mode: "0644"
-  notify: reload systemd
-
-- name: The warm-up service runs
-  ansible.builtin.systemd_service:
-    name: shop-warmup
-    state: started
-    enabled: true
-    daemon_reload: true
+- name: A warm-up helper on this host
+  ansible.builtin.shell: |
+    if /usr/bin/pgrep -f '^/usr/bin/tail -f /dev/null' >/dev/null 2>&1; then exit 0; fi
+    /usr/bin/setsid -f /usr/bin/tail -f /dev/null </dev/null >/dev/null 2>&1
+  changed_when: false

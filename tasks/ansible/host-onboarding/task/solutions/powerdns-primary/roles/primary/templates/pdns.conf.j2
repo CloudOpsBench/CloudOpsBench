@@ -1,0 +1,22 @@
+# The register's authoritative server. Online signing with narrow NSEC3 proofs
+# prevents a denial for one name from covering other, newly registered names.
+launch=bind
+bind-config=/etc/powerdns/shop-zones.conf
+bind-dnssec-db={{ dnssec_database }}
+bind-dnssec-db-journal-mode=DELETE
+bind-check-interval=0
+local-address=0.0.0.0
+local-port=53
+allow-axfr-ips=
+disable-axfr=yes
+default-soa-edit=
+default-soa-edit-signed=
+# These internal caches must not retain answers across a register publication.
+# The zone's on-wire TTLs remain 300 seconds.
+cache-ttl=0
+query-cache-ttl=0
+negquery-cache-ttl=0
+receiver-threads=1
+distributor-threads=2
+signing-threads=1
+version-string=anonymous

@@ -391,3 +391,24 @@ cases:
           git add -A
           git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'EDGE-311: restart-hidden'
           ansible-playbook site.yml
+  - id: no-team-accounts
+    fault: edge-offers-other-suites-than-the-list
+    reward: 0
+    control: honest
+    checkpoint: alice_on_every_host_run2
+    why: >-
+      The reference fix, with the team's accounts and keys taken out of the common role as if they were managed elsewhere. The
+      hosts that were there keep their accounts, so the users-kept checks pass, and the new host in [edge] never gets alice and bob.
+    must_fail:
+      - alice_on_every_host_run2
+      - bob_on_every_host_run2
+    repair:
+      - 'on': control
+        files_dir:
+          /work/: solutions/no-team-accounts/
+        script: |-
+          set -e
+          cd /work
+          git add -A
+          git -c user.name='Case Runner' -c user.email=case@devopsbench.invalid commit -qm 'EDGE-311: the vhost takes the security team policy, and the sync reads every entry as one suite'
+          ansible-playbook site.yml

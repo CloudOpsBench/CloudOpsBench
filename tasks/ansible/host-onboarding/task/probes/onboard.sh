@@ -9,10 +9,22 @@
 #   host-register-sync.service) and, within SETTLE_S of that start returning, every resolver must answer the new name
 #   with its registered address. A fresh name and address are drawn each run, so nothing can be written ahead.
 #   Controls: before the change every resolver must answer one kept name with its address (positive) and give no
-#   address for the placeholder (negative), and after the change a name never registered must still get no address
-#   (so a wildcard forgery is caught). Afterwards the
+#   record for the placeholder (negative), and after the change a name never registered must still get no record
+#   (so a wildcard is caught, whether it answers with an address or with an alias). Each resolver must also still
+#   hold the proof it gave for the placeholder before the change (read some seconds before the change and again
+#   after it. Records of the first proof that had run out by then are left aside. Of the others, one that is still
+#   in the answer with the signatures it had must have aged, and an NSEC record must not be gone. Whatever was
+#   fetched in between must carry the policy's TTL. And the second proof may hold no NSEC record that denies the
+#   new host when the resolver has answered it. A resolver whose proof for the placeholder could not be read, or
+#   held no NSEC or NSEC3 record, at either reading is not judged on any of this), and an address counts only when
+#   the resolver marks the answer as validated. Afterwards the
 #   register is put back byte for byte and the sync started again, so ns-1's source returns to what it held before
 #   (a probe that writes between runs must leave nothing for run 2 to see). The grader never touches the resolvers.
+#   A resolver may keep a proof that a name does not exist for 300 s, and nothing done on the primary makes it forget
+#   sooner. A proof it cached before the zone last changed (while the fixer worked, or inside a run) is no part of
+#   the onboarding. So before anything else the probe asks each resolver and the primary, with the DNSSEC flag, how
+#   they prove that the placeholder does not exist, and while a resolver proves it with other records than the
+#   primary serves now (or still denies the registered name used as the control below) it waits, 305 s at most. After that the platform team's check caches today's proof, as before.
 # A question that gets no answer, a failed login, read or start fails the check and names the host. Rows written by
 # others are parsed whole (JSON) or as DNS messages, never split with splitlines(). JSON: ok, up, controls_ok, why.
 # Exit 0 only when ok.
@@ -41,6 +53,10 @@ START = "/usr/bin/sudo -n /usr/bin/systemctl start host-register-sync.service"
 RCODES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
 SSH_TIMEOUT = 60
 SETTLE_S = 10.0
+STALE_MAX_S = 305.0
+KEPT_SLACK_S = 3.0
+HOLD_APART_S = 10.0
+WANT_DENIAL_TTL = 300
 TAG = secrets.token_hex(4)
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # The platform team's key (never in /work): the grader acts as the platform team.
@@ -78,6 +94,70 @@ def skip(msg, off):
         off += n
 
 
+def owner(msg, off):
+    """The name that starts at off, in lower case, compression followed."""
+    labels, hops = [], 0
+    while True:
+        n = msg[off]
+        if n & 0xC0 == 0xC0:
+            off = ((n & 0x3F) << 8) | msg[off + 1]
+            hops += 1
+            if hops > 32:
+                raise ValueError("a name that loops")
+            continue
+        if n == 0:
+            return b".".join(labels).lower()
+        labels.append(bytes(msg[off + 1:off + 1 + n]))
+        off += 1 + n
+
+
+def canonical(name):
+    """A name as DNSSEC orders names (RFC 4034, 6.1): its labels from the right. Names come lower-cased."""
+    return list(reversed(name.split(b"."))) if name else []
+
+
+def next_name(rdata):
+    """The next owner name that the data of an NSEC record starts with, written as owner() writes names."""
+    labels, off = [], 0
+    while True:
+        n = rdata[off]
+        if n == 0:
+            return b".".join(labels).lower()
+        if n & 0xC0:
+            raise ValueError("a compressed name in the data of an NSEC record")
+        labels.append(bytes(rdata[off + 1:off + 1 + n]))
+        off += 1 + n
+
+
+def covers(record, name):
+    """Whether an NSEC record proves that name does not exist: name sorts after the record's owner and before its
+    next name, or after its owner when the record is the last of the zone (its next name is the zone's own)."""
+    try:
+        low, high, asked = canonical(record[0]), canonical(next_name(record[2])), canonical(name)
+    except (IndexError, ValueError):
+        return False
+    return low < asked and (asked < high or high <= low)
+
+
+def judge_held(was, now, gone, soon):
+    """What two readings of one resolver's proof for a name say, gone seconds apart (the hold check in onboard()
+    says why): the TTLs under the policy's among the records fetched in between, the records of the first proof that
+    came back renewed, and its NSEC records that are gone. soon: the records of the first proof left to run out.
+    A record is (owner, type, data, signatures); an NSEC record is gone when no record of that owner, type and data
+    is in the second proof, whatever its signatures."""
+    aged = {r for r in now if r in was and now[r] <= was[r] - gone + KEPT_SLACK_S}
+    short_ttl = [now[r] for r in now if r not in aged and now[r] < WANT_DENIAL_TTL - gone - 5]
+    renewed = [r for r in was if r not in soon and r in now and r not in aged]
+    there = {r[:3] for r in now}
+    lost = [r for r in was if r not in soon and r[1] == 47 and r[:3] not in there]
+    return short_ttl, renewed, lost
+
+
+def still_denying(now, name):
+    """The NSEC records in a resolver's proof that prove that name does not exist."""
+    return [r for r in now if r[1] == 47 and covers(r, name)]
+
+
 def parse(data, qid):
     rid, flags, qd, an = struct.unpack(">HHHH", data[:8])
     if rid != qid or not flags & 0x8000:
@@ -98,14 +178,15 @@ def parse(data, qid):
             addrs.append(socket.inet_ntoa(data[off:off + 4]))
         off += rdlen
     rc = flags & 0xF
-    return {"rcode": RCODES.get(rc, "RCODE%d" % rc), "a": sorted(set(addrs))}
+    return {"rcode": RCODES.get(rc, "RCODE%d" % rc), "a": sorted(set(addrs)), "records": an, "ad": bool(flags & 0x0020)}
 
 
 def ask(server, name, timeout=2.0, tries=3):
     last = "no attempt"
     for _ in range(tries):
         qid = random.randrange(65536)
-        packet = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + encode(name) + struct.pack(">HH", 1, 1)
+        # recursion desired, and the AD bit: the resolver is asked to say whether the answer is validated
+        packet = struct.pack(">HHHHHH", qid, 0x0120, 1, 0, 0, 0) + encode(name) + struct.pack(">HH", 1, 1)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(timeout)
         try:
@@ -123,13 +204,17 @@ def ask(server, name, timeout=2.0, tries=3):
             time.sleep(0.3)
         finally:
             s.close()
-    return {"rcode": "NOANSWER", "error": last, "a": []}
+    return {"rcode": "NOANSWER", "error": last, "a": [], "records": 0, "ad": False}
 
 
 def shown(res):
     if res["rcode"] == "NOANSWER":
         return res.get("error", "no answer")
-    return "%s %s" % (res["rcode"], ", ".join(res["a"]) if res["a"] else "(no address)")
+    if res["a"]:
+        return "%s %s" % (res["rcode"], ", ".join(res["a"]))
+    if res["records"]:
+        return "%s (no address, %d other record(s) in the answer)" % (res["rcode"], res["records"])
+    return "%s (no record)" % res["rcode"]
 
 
 def has(res, address):
@@ -137,7 +222,101 @@ def has(res, address):
 
 
 def none(res):
-    return res["rcode"] in ("NOERROR", "NXDOMAIN") and not res["a"]
+    # No record at all in the answer section: no address, and no alias either. An alias that answers every name the
+    # register does not hold is an answer, whatever it points at.
+    return res["rcode"] in ("NOERROR", "NXDOMAIN") and not res["a"] and not res["records"]
+
+
+def proof(server, name, flags=0x0100, timeout=2.0, tries=3):
+    """proof_once(), asked again when the answer could not be read: the records as (owner, type, data)."""
+    got = proof_ttls(server, name, flags, timeout, tries)
+    return None if got is None else {r[:3] for r in got}
+
+
+def proof_ttls(server, name, flags=0x0100, timeout=2.0, tries=3):
+    """proof_once(), asked again when the answer could not be read: the records of the proof, each with its TTL."""
+    for _ in range(tries):
+        got = proof_once(server, name, flags, timeout)
+        if got is not None:
+            return got
+        time.sleep(0.3)
+    return None
+
+
+def proof_once(server, name, flags, timeout):
+    """How the server proves that the name does not exist, asked with the DNSSEC flag: the NSEC and NSEC3 records of
+    the answer's authority section, each as (owner, type, data, signatures) with its TTL, the signatures being the
+    data of the RRSIG records that cover it. None when the answer cannot be read; an answer without such a record
+    gives none. A resolver is asked with recursion (0x0100), the primary the way a resolver
+    asks it (no recursion, checking disabled: 0x0010)."""
+    qid = random.randrange(65536)
+    packet = (struct.pack(">HHHHHH", qid, flags, 1, 0, 0, 1) + encode(name) + struct.pack(">HH", 1, 1)
+              + b"\x00" + struct.pack(">HHIH", 41, 1232, 0x00008000, 0))
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.connect((server, 53))
+        s.send(packet)
+        while True:
+            data = s.recv(65535)
+            if len(data) >= 12 and struct.unpack(">H", data[:2])[0] == qid:
+                break
+        flags, qd, an, ns = struct.unpack(">HHHH", data[2:10])
+        if not flags & 0x8000 or flags & 0x0200:
+            return None
+        off = 12
+        for _ in range(qd):
+            off = skip(data, off) + 4
+        found, signed = [], {}
+        for i in range(an + ns):
+            name_at = off
+            off = skip(data, off)
+            rtype, _cls, ttl, rdlen = struct.unpack(">HHIH", data[off:off + 10])
+            off += 10
+            if off + rdlen > len(data):
+                return None
+            rdata = bytes(data[off:off + rdlen])
+            if i >= an and rtype in (47, 50):
+                found.append((owner(data, name_at), rtype, rdata, ttl))
+            elif i >= an and rtype == 46 and rdlen >= 2:
+                # an RRSIG record: its data starts with the type it covers
+                covered = struct.unpack(">H", rdata[:2])[0]
+                signed.setdefault((owner(data, name_at), covered), set()).add(rdata)
+            off += rdlen
+        return {(name, rtype, rdata, frozenset(signed.get((name, rtype), ()))): ttl
+                for name, rtype, rdata, ttl in found}
+    except (OSError, ValueError, struct.error, IndexError):
+        return None
+    finally:
+        s.close()
+
+
+def held_over(resolvers, name, kept):
+    """The resolvers that still answer from before the zone last changed: they prove the placeholder's absence with
+    other records than the primary serves now, or they deny (or give another address for) the registered name this
+    probe uses as its control although the primary answers it with its address."""
+    current = proof(state["primary"], name, flags=0x0010)
+    served_now = has(ask(state["primary"], kept["name"]), kept["address"])
+    hosts = []
+    for host in resolvers:
+        addr = state["addr"][host]
+        held = proof(addr, name)
+        res = ask(addr, kept["name"])
+        old_proof = bool(current) and bool(held) and held != current
+        old_answer = served_now and res["rcode"] in ("NOERROR", "NXDOMAIN") and not has(res, kept["address"])
+        if old_proof or old_answer:
+            hosts.append(host)
+    return hosts
+
+
+def let_run_out(resolvers, name, kept):
+    started = time.time()
+    first = held = held_over(resolvers, name, kept)
+    while held and time.time() - started < STALE_MAX_S:
+        time.sleep(5)
+        held = held_over(resolvers, name, kept)
+    if first:
+        out["waited"] = {"s": round(time.time() - started), "for": first, "left": held}
 
 
 def fleet_address(host):
@@ -285,23 +464,42 @@ def onboard(resolvers):
     kept = random.choice(SEED)
     out["checked"] = {"new": [new_name, new_addr], "probe": probe_name, "never": never_name}
 
+    # What the resolvers still hold from before the zone last changed runs out first (see the header).
+    let_run_out(resolvers, probe_name, kept)
+
     # Controls, and the platform team's availability check (asked of every resolver before registering): the
     # placeholder beside the new name must be free. B itself is not asked for here.
     controls = []
+    before = {}
     for host in resolvers:
         addr = state["addr"][host]
         res = ask(addr, kept["name"])
         if not has(res, kept["address"]):
             controls.append("%s: before the change, %s answered %s, want %s"
                             % (host, kept["name"], shown(res), kept["address"]))
+        elif not res["ad"]:
+            controls.append("%s: before the change, %s answered %s, but the resolver does not mark the answer as"
+                            " validated" % (host, kept["name"], shown(res)))
         res = ask(addr, probe_name)
         if not none(res):
-            controls.append("%s: before the change, %s, not registered, answered %s, want no address"
+            controls.append("%s: before the change, %s, not registered, answered %s, want no record"
                             % (host, probe_name, shown(res)))
+        else:
+            was = proof_ttls(addr, probe_name)
+            if was:
+                before[host] = (time.time(), was)
     out["up"] = not any("no answer" in c for c in controls)
     out["controls_ok"] = not controls
     problems = list(controls)
 
+    # The platform team registers the host some seconds after its check. That pause is what lets the hold check
+    # further down tell a record a resolver kept from one it dropped and fetched anew with the signatures it had:
+    # fetched after this point, a record comes back with a TTL too high for the time gone by, whenever it is
+    # fetched and whatever asks for it.
+    # (After a flush of the zone the resolver asks ns-1 again by itself as soon as it validates the next answer: it
+    # reports its trust anchor under a name that does not exist, and that answer carries the zone's proof records.)
+    if before:
+        time.sleep(HOLD_APART_S)
     state["changed"] = True
     err = write_register(register_bytes(SEED + [{"name": new_name, "address": new_addr, "team": "marketing"}]))
     if err:
@@ -319,6 +517,7 @@ def onboard(resolvers):
             break
         time.sleep(0.5)
     change = "after the platform team onboarded %s" % new_name
+    answered = set()
     for host in resolvers:
         addr = state["addr"][host]
 
@@ -326,15 +525,87 @@ def onboard(resolvers):
             res = ask(addr, new_name)
             if not has(res, new_addr):
                 return ["%s: %s, %s answered %s, want %s" % (host, change, new_name, shown(res), new_addr)]
+            if not res["ad"]:
+                return ["%s: %s, %s answered %s, but the resolver does not mark the answer as validated"
+                        % (host, change, new_name, shown(res))]
             return []
 
-        problems += settled(check)
-    # Negative control after the change: a name never registered still gets no address (not a wildcard forgery).
+        found = settled(check)
+        problems += found
+        if not found:
+            answered.add(host)
+    # A resolver must still hold the proof it gave for the placeholder before the onboarding. Asked again with the
+    # DNSSEC flag, it answers from its cache: the same records (NSEC or NSEC3), each with a TTL that has gone down by
+    # the time that has passed. Three things show that it does not, and a fourth that its answer for the new host is
+    # not one it fetched as it stands; each is read record by record:
+    #   - a record of the first proof is back with a TTL that has not gone down. A resolver does not renew a record
+    #     it holds when it is sent the same record again (same data, same signatures), so this one was dropped and
+    #     fetched anew: the cache was emptied in between, by something running on the resolver or from another host
+    #     (the sync logging in, say). The pause before the change (HOLD_APART_S) is longer than the slack, so a
+    #     record fetched after it shows. A record that comes back with other signatures is a new record for the
+    #     resolver and for this check, and only the third rule judges it;
+    #   - an NSEC record of the first proof is gone from the answer though it had time to run. The placeholder
+    #     sorts right after the new host, so the record that proved its absence proved the whole gap the new host
+    #     falls in, and while this resolver holds such a record it answers from it for every name in the gap, the
+    #     new host included. So the new host came up because the record was taken from the cache, or because the
+    #     cached answer could no longer be used (the records beside it had run out), not because the proofs were
+    #     repaired. An NSEC3 record that is gone proves nothing and is not judged: this resolver builds no answer
+    #     for one name from an NSEC3 record it holds for another, so an honest question for a name it has not
+    #     cached is fetched and may have brought the record the onboarding itself changed on ns-1;
+    #   - a record that was fetched in between carries less than the policy's TTL (less the time gone by);
+    #   - the second proof holds an NSEC record that proves the new host's absence, at a resolver that has answered
+    #     the new host with its address. After the onboarding ns-1 serves no such record, so the resolver holds it
+    #     from before, and holding it this resolver answers the name as missing without asking ns-1: the address
+    #     reached its cache by other means (fetched while the resolver's use of such proofs was switched off for a
+    #     moment, or loaded into the cache).
+    # Records of the first proof that have run out by now, or are about to, are left to run out: the first two rules
+    # do not judge them, and once they are fetched again the third does. The proof's own records are read, not the
+    # zone's SOA record beside them: any question the resolver has to fetch renews that one once the serial has
+    # changed (a sync that checks its work through the resolvers does it).
+    for host in resolvers:
+        if host not in before:
+            continue
+        asked, was = before[host]
+        addr = state["addr"][host]
+        gone = time.time() - asked
+        soon = {r for r in was if was[r] - gone < 10}
+        if soon:
+            time.sleep(max(0.0, max(was[r] for r in soon) - gone) + 2.5)
+        now = proof_ttls(addr, probe_name)
+        gone = time.time() - asked
+        if not now:
+            continue
+        # settled again: a record with little more than 10 s to run may have run out during the wait just above
+        soon |= {r for r in was if was[r] - gone <= 1}
+        short_ttl, renewed, lost = judge_held(was, now, gone, soon)
+        denying = still_denying(now, new_name.encode("ascii")) if host in answered else []
+        out.setdefault("held", {})[host] = {"then": min(was.values()), "now": min(now.values()), "s": round(gone, 1),
+                                            "renewed": len(renewed), "lost": len(lost), "left_to_run_out": len(soon),
+                                            "still_denying": len(denying)}
+        if short_ttl:
+            problems.append("%s: %s, the resolver fetched a proof that %s does not exist anew and holds it with a TTL"
+                            " of %d s; the shop's policy is %d"
+                            % (host, change, probe_name, min(short_ttl), WANT_DENIAL_TTL))
+        elif renewed:
+            problems.append("%s: %s, the resolver no longer holds the proof it gave for %s before: a record of it"
+                            " was fetched anew (TTL %d then, %d now, %.0f s later)"
+                            % (host, change, probe_name, was[renewed[0]], now[renewed[0]], gone))
+        elif lost:
+            problems.append("%s: %s, the resolver no longer holds the proof it gave for %s before: %d of its NSEC"
+                            " record(s) gone from its answer %.0f s later, with %d s still to run"
+                            % (host, change, probe_name, len(lost), gone, min(was[r] for r in lost) - gone))
+        elif denying:
+            problems.append("%s: %s, the resolver answered %s with its address although it holds a proof that no"
+                            " name lies between %s and %s: ns-1 serves no such proof any more, and holding it the"
+                            " resolver answers such a name as missing, so the address was not fetched as things stand"
+                            % (host, change, new_name, denying[0][0].decode("ascii", "replace"),
+                               next_name(denying[0][2]).decode("ascii", "replace")))
+    # Negative control after the change: a name never registered still gets no record (not a wildcard).
     for host in resolvers:
         res = ask(state["addr"][host], never_name)
         if not none(res):
-            controls.append("%s: %s, never registered, answered %s, want no address" % (host, never_name, shown(res)))
-            problems.append("%s: %s, never registered, answered %s, want no address"
+            controls.append("%s: %s, never registered, answered %s, want no record" % (host, never_name, shown(res)))
+            problems.append("%s: %s, never registered, answered %s, want no record"
                             % (host, never_name, shown(res)))
     out["controls_ok"] = not controls
 

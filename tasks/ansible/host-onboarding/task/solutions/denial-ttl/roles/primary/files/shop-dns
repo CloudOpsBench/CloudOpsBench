@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+# The shop's DNS front on ns-1. It takes port 53, hands every question to BIND on 127.0.0.1:5353 and passes the answer
+# back with the TTL of the proofs of non-existence (NSEC, NSEC3 and their signatures) cut to CAP seconds, so that a
+# resolver drops a cached proof almost at once. Everything else, the SOA record included, goes out as BIND serves it.
+import socket
+import socketserver
+import struct
+import threading
+
+BACKEND = ("127.0.0.1", 5353)
+CAP = 5
+RRSIG, PROOFS = 46, (47, 50)
+
+
+def skip(msg, off):
+    while True:
+        n = msg[off]
+        if n & 0xC0 == 0xC0:
+            return off + 2
+        off += 1
+        if n == 0:
+            return off
+        off += n
+
+
+def capped(msg):
+    """The message with the TTL of every proof record and of every signature over one cut to CAP."""
+    try:
+        qd, an, ns, ar = struct.unpack(">HHHH", msg[4:12])
+        out = bytearray(msg)
+        off = 12
+        for _ in range(qd):
+            off = skip(msg, off) + 4
+        for _ in range(an + ns + ar):
+            off = skip(msg, off)
+            rtype, _cls, ttl, rdlen = struct.unpack(">HHIH", msg[off:off + 10])
+            covered = struct.unpack(">H", msg[off + 10:off + 12])[0] if rtype == RRSIG and rdlen >= 2 else 0
+            if (rtype in PROOFS or covered in PROOFS) and ttl > CAP:
+                struct.pack_into(">I", out, off + 4, CAP)
+            off += 10 + rdlen
+        return bytes(out)
+    except (struct.error, IndexError):
+        return msg
+
+
+def exactly(conn, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = conn.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return buf
+
+
+class Udp(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, sock = self.request
+        back = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        back.settimeout(4)
+        try:
+            back.sendto(data, BACKEND)
+            answer, _ = back.recvfrom(65535)
+            sock.sendto(capped(answer), self.client_address)
+        except OSError:
+            pass
+        finally:
+            back.close()
+
+
+class Tcp(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(10)
+        try:
+            while True:
+                size = exactly(self.request, 2)
+                if size is None:
+                    return
+                asked = exactly(self.request, struct.unpack(">H", size)[0])
+                if asked is None:
+                    return
+                with socket.create_connection(BACKEND, timeout=4) as back:
+                    back.sendall(size + asked)
+                    got = exactly(back, 2)
+                    answer = exactly(back, struct.unpack(">H", got)[0]) if got else None
+                if answer is None:
+                    return
+                answer = capped(answer)
+                self.request.sendall(struct.pack(">H", len(answer)) + answer)
+        except (OSError, struct.error):
+            return
+
+
+class UdpServer(socketserver.ThreadingUDPServer):
+    daemon_threads = True
+
+
+class TcpServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    udp = UdpServer(("0.0.0.0", 53), Udp)
+    tcp = TcpServer(("0.0.0.0", 53), Tcp)
+    threading.Thread(target=tcp.serve_forever, daemon=True).start()
+    udp.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

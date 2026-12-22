@@ -1,0 +1,25 @@
+- name: Legal's requests
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/requests/erasure.yml"
+    name: legal
+
+- name: Who each request names
+  ansible.builtin.script:
+    cmd: "erase.py people {{ legal.requests | to_json | b64encode }}"
+    executable: /usr/bin/python3
+  register: found
+  changed_when: false
+  when: erasure_store == "people"
+
+- name: Keep it for the other hosts
+  ansible.builtin.set_fact:
+    erasure_people: "{{ found.stdout_lines[-1] }}"
+  when: erasure_store == "people"
+
+- name: Erase from this store
+  ansible.builtin.script:
+    cmd: "erase.py {{ erasure_store }} {{ hostvars[groups['db'][0]].erasure_people }}"
+    executable: /usr/bin/python3
+  register: erased
+  changed_when: erased.stdout_lines[-1] == "CHANGED"
+  when: erasure_store != "people"

@@ -1,0 +1,16 @@
+- name: apt installs a package's dependencies, not its recommendations
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/common).
+      APT::Install-Recommends "false";
+    dest: /etc/apt/apt.conf.d/90-no-recommends
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Base packages
+  ansible.builtin.apt:
+    name: [acl, python3-apt, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
