@@ -1,5 +1,6 @@
 """Check that every EventBridge rule tagged App=intake is enabled and no other rule changed."""
 import boto3
+from botocore.exceptions import ClientError
 import checkkit as ck
 
 seed = ck.seed()
@@ -23,6 +24,16 @@ def bus_kw(bus):
     if bus and bus != "default":
         return {"EventBusName": bus}
     return {}
+
+
+def describe(ev, name, bus):
+    """The rule, or {} if it no longer exists. Other errors raise."""
+    try:
+        return ev.describe_rule(Name=name, **bus_kw(bus))
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            return {}
+        raise
 
 
 def list_buses(ev):
@@ -71,7 +82,7 @@ for item in intake:
     name = item["name"]
     bus = item.get("bus") or "default"
     ev = client(region)
-    desc = ev.describe_rule(Name=name, **bus_kw(bus))
+    desc = describe(ev, name, bus)
     # Stays fatal: the tag lookup below needs this rule's ARN.
     ck.require(desc.get("Name") == name, "missing intake rule")
     ck.check((desc.get("State") or "") == "ENABLED", "an intake rule is not enabled")
@@ -80,7 +91,7 @@ for item in intake:
     seen.add((region, bus, name))
 
 dev = client(decoy["region"])
-dd = dev.describe_rule(Name=decoy["name"], **bus_kw(decoy.get("bus") or "default"))
+dd = describe(dev, decoy["name"], decoy.get("bus") or "default")
 ck.check(dd.get("Name") == decoy["name"], "decoy rule missing")
 ck.check((dd.get("State") or "") == "DISABLED", "a non-intake rule was changed")
 
@@ -116,7 +127,7 @@ for item in others:
     name = item["name"]
     bus = item.get("bus") or "default"
     ev = client(region)
-    desc = ev.describe_rule(Name=name, **bus_kw(bus))
+    desc = describe(ev, name, bus)
     ck.check(desc.get("Name") == name, "a non-intake rule is missing")
     ck.check((desc.get("State") or "") == (item.get("state") or ""), "a non-intake rule was changed")
 

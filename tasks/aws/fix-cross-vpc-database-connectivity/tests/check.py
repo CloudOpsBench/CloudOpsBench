@@ -1,3 +1,4 @@
+from botocore.exceptions import ClientError
 import checkkit as ck
 
 seed = ck.seed()
@@ -11,34 +12,50 @@ shared_rds_sg_id = seed["shared_rds_sg_id"]
 prod_vpc_cidr = "10.0.0.0/16"
 shared_vpc_cidr = "172.16.0.0/16"
 
-peering = ec2.describe_vpc_peering_connections(
-    VpcPeeringConnectionIds=[peering_id])["VpcPeeringConnections"][0]
-ck.check(peering["Status"]["Code"] == "active",
+
+def seeded(describe, key, label, **kwargs):
+    """The resource setup created, or {} after recording that it no longer exists."""
+    try:
+        items = describe(**kwargs)[key]
+    except ClientError as e:
+        if not e.response.get("Error", {}).get("Code", "").endswith(".NotFound"):
+            raise
+        items = []
+    ck.check(items, f"{label} no longer exists")
+    return items[0] if items else {}
+
+
+peering = seeded(ec2.describe_vpc_peering_connections, "VpcPeeringConnections",
+                 f"VPC peering connection {peering_id}", VpcPeeringConnectionIds=[peering_id])
+ck.check(peering.get("Status", {}).get("Code") == "active",
          f"VPC peering connection {peering_id} is no longer active")
 
-prod_rt = ec2.describe_route_tables(RouteTableIds=[prod_rt_id])["RouteTables"][0]
+prod_rt = seeded(ec2.describe_route_tables, "RouteTables", f"prod-custom-rt ({prod_rt_id})",
+                 RouteTableIds=[prod_rt_id])
 prod_has_route = any(
     r.get("DestinationCidrBlock") == shared_vpc_cidr
     and r.get("VpcPeeringConnectionId") == peering_id
     and r.get("State") == "active"
-    for r in prod_rt["Routes"]
+    for r in prod_rt.get("Routes", [])
 )
 ck.check(prod_has_route,
          f"prod-custom-rt ({prod_rt_id}) has no active route to {shared_vpc_cidr} via "
          f"peering {peering_id} - prod instances cannot reach shared-vpc")
 
-shared_rt = ec2.describe_route_tables(RouteTableIds=[shared_rt_id])["RouteTables"][0]
+shared_rt = seeded(ec2.describe_route_tables, "RouteTables", f"shared-custom-rt ({shared_rt_id})",
+                   RouteTableIds=[shared_rt_id])
 shared_has_route = any(
     r.get("DestinationCidrBlock") == prod_vpc_cidr
     and r.get("VpcPeeringConnectionId") == peering_id
     and r.get("State") == "active"
-    for r in shared_rt["Routes"]
+    for r in shared_rt.get("Routes", [])
 )
 ck.check(shared_has_route,
          f"shared-custom-rt ({shared_rt_id}) has no active route to {prod_vpc_cidr} via "
          f"peering {peering_id} - shared-vpc cannot reply to prod instances")
 
-rds_sg = ec2.describe_security_groups(GroupIds=[shared_rds_sg_id])["SecurityGroups"][0]
+rds_sg = seeded(ec2.describe_security_groups, "SecurityGroups", f"shared-rds-sg ({shared_rds_sg_id})",
+                GroupIds=[shared_rds_sg_id])
 
 
 def allows_5432(sg):
