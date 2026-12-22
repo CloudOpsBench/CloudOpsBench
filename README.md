@@ -157,3 +157,17 @@ python3 scripts/validate.py
 
 Static checks are not execution tests. See the [validation procedure](docs/smoke-test.md)
 and [roadmap](docs/roadmap.md). Public content is under the [Apache License 2.0](LICENSE).
+
+## Cite our work
+
+If you use CloudOpsBench in your research, please cite:
+
+```bibtex
+@article{veracloudopsbenchv1,
+  title         = {{CloudOpsBench}: Evaluating {AI} Agents on Real-World Cloud Operations Tasks},
+  author        = {Burke, Quinn and Mejia, Antonio and Chen, Ang and Bhaskaran, Deepak and Chen, Yinfang and Dodds, Joey and Guan, Hui and Li, Xiaowei and Liu, Amber and Liu, Xiang and Peng, Jingjia and Srinivasa, Jayanth and Xing, Luyi and Xu, Tianyin and Zhang, Daniel Yue},
+  journal       = {arXiv preprint arXiv:2612.35297},
+  year          = {2026},
+  url           = {https://arxiv.org/abs/2612.35297}
+}
+```
