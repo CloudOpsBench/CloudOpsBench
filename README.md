@@ -38,7 +38,7 @@ Never supply real AWS credentials to emulator containers.
 
 ## Tasks
 
-The repository currently holds 45 tasks:
+The repository currently holds 46 tasks:
 
 | Task | Objective |
 |---|---|
@@ -78,6 +78,7 @@ The repository currently holds 45 tasks:
 | [`aws/restore-dynamodb-write-autoscaling`](tasks/aws/restore-dynamodb-write-autoscaling/instruction.md) | Fix a provisioned DynamoDB table whose write capacity is stuck at 2 so that it auto-scales between 2 and 10 going forward |
 | [`aws/restore-ecr-image-scan-coverage`](tasks/aws/restore-ecr-image-scan-coverage/instruction.md) | Restore vulnerability scanning coverage across a container registry |
 | [`aws/restore-encrypted-bucket-read-access`](tasks/aws/restore-encrypted-bucket-read-access/instruction.md) | Diagnose why an application role gets AccessDenied reading the reports data bucket and restore its read access within the security team's constraints |
+| [`aws/restore-order-event-delivery-to-encrypted-queue`](tasks/aws/restore-order-event-delivery-to-encrypted-queue/instruction.md) | Restore delivery to an SQS queue that stopped receiving SNS messages after encryption was enabled |
 | [`aws/restrict-vendor-session-table-access`](tasks/aws/restrict-vendor-session-table-access/instruction.md) | Cut an external vendor's sessions off from a reclassified DynamoDB table across every integration path |
 | [`aws/retire-shared-automation-role`](tasks/aws/retire-shared-automation-role/instruction.md) | Migrate everything that operates through a legacy shared automation role onto its replacement role, remove every remaining reference to the legacy role, and delete it |
 | [`aws/revoke-external-access-metrics-collector`](tasks/aws/revoke-external-access-metrics-collector/instruction.md) | Find every vera2 resource that parties outside the account can reach and narrow each one so that only the account retains access |
